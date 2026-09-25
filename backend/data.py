@@ -32,7 +32,22 @@ def generate_dummy_data(n=N_USERS):
         "account_age_months": np.random.randint(3, 180, size=n), # age of the account in months
         "credit_limit": np.random.choice(
             [500, 1000, 2000, 3000, 5000, 7500, 10000], size=n # credit limit options
+            #students will have a smaller credit limit options because they are just starting their credit history
+            # higher credit limit can positively impact credit score because it doesn't allow major fluctuations to affect the score as dramatically 
+            # closing card = negatively impacts credit score
+            # if you close a card, the credit limit is decreasing
+
         ),
+        # include more parameters to account for more variation
+        # work on voice visualization 
+        # set up mobile screens
+        # final outcome with more parameters and cleaner visualization
+        # different types of risk scores that code logic calculates
+        # phone UI (visualization / screen record a video of the user interacting with the app) # maybe real time ?? 
+
+        # consider the demographics of the customer (late teens to late twenties, countries, income ?)
+        # how many accounts they have
+        # current standing of the accounts of customers
         "current_balance": None,  # filled below, depends on limit (current balance on the account)
         "on_time_payments": np.random.randint(0, 60, size=n), # number of payments made on time
         "late_payments": np.random.randint(0, 10, size=n), # number of late payments

@@ -29,6 +29,21 @@ def _get_user_row(user_id: str) -> pd.Series:
 
 # ---- Tools
 
+
+@tool
+def get_risk_summary(user_id: str) -> str:
+    """Get risk tier, default risk, and account status for a user_id."""
+    r = _get_user_row(user_id)
+    return (f"{user_id} is in the {r['risk_tier']} tier, default risk is "
+            f"{r['default_risk']:.0%}, and the account status is {r['account_status']}.")
+
+@tool
+def get_subscription_cost(user_id: str) -> str:
+    """Get monthly subscription spend and annual fee for a user_id."""
+    r = _get_user_row(user_id)
+    yearly = r["subscriptions_monthly"] * 12 + r["annual_fee"]
+    return f"{user_id} pays about ${yearly:.0f}/year in subscriptions and card fees."
+
 @tool
 def get_credit_score(user_id: str) -> str:
     """Get the current risk/credit score for a given user_id."""
@@ -96,6 +111,8 @@ TOOLS = [
     get_spending_summary,
     get_fees_and_apr,
     get_credit_improvement_advice,
+    get_risk_summary,
+    get_subscription_cost
 ]
 
 

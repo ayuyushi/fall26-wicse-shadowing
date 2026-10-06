@@ -13,8 +13,7 @@ risk_score_raw = 0.35 * payment_history_score
                + 0.10 * inquiries_score
 
 risk_score = 300 + risk_score_raw * (850 - 300)
-
-
+{The risk score is then scaled to the FICO range (300-850)}
 
 """
 
@@ -25,7 +24,7 @@ np.random.seed(42)
 
 N_USERS = 75
 
-
+# 75 fake users for testing purposes
 def generate_dummy_data(n=N_USERS):
     data = {
         "user_id": [f"user_{i:03d}" for i in range(1, n + 1)], # synthetic ID
@@ -38,13 +37,6 @@ def generate_dummy_data(n=N_USERS):
             # if you close a card, the credit limit is decreasing
 
         ),
-        # include more parameters to account for more variation
-        # work on voice visualization 
-        # set up mobile screens
-        # final outcome with more parameters and cleaner visualization
-        # different types of risk scores that code logic calculates
-        # phone UI (visualization / screen record a video of the user interacting with the app) # maybe real time ?? 
-
         # consider the demographics of the customer (late teens to late twenties, countries, income ?)
         # how many accounts they have
         # current standing of the accounts of customers
@@ -57,6 +49,17 @@ def generate_dummy_data(n=N_USERS):
         "annual_fee": np.random.choice([0, 0, 0, 95, 150, 250, 550], size=n), # annual fee for the account
         "apr": np.round(np.random.uniform(14.99, 29.99, size=n), 2), # annual percentage rate for the account
         "rewards_rate": np.random.choice([1, 1.5, 2, 2.5, 3], size=n), # rewards rate for the account    
+    
+        "age": np.random.randint(18, 30, size=n),
+        "country": np.random.choice(["US", "India", "China", "Canada", "Mexico", "UK"], size=n, p=[.6,.1,.1,.08,.06,.06]),
+        "annual_income": np.random.choice([0, 8000, 15000, 25000, 40000], size=n),
+        "num_cards": np.random.randint(1, 4, size=n),
+        "account_status": np.random.choice(["good", "good", "good", "past_due", "over_limit"], size=n),
+        "autopay_on": np.random.choice([True, False], size=n),
+        "subscriptions_monthly": np.random.randint(0, 120, size=n),
+    
+    
+    
     }
 
     df = pd.DataFrame(data)
@@ -68,7 +71,7 @@ def generate_dummy_data(n=N_USERS):
 
     return df
 
-
+# Normalizes a series to a 0-1 scale, optionally inverting it (higher raw value -> lower score if invert=True)
 def normalize(series, invert=False): # Scale a series to 0-1. If invert=True, higher raw value -> lower score.
     """Scale a series to 0-1. If invert=True, higher raw value -> lower score."""
     min_v, max_v = series.min(), series.max()
@@ -79,6 +82,7 @@ def normalize(series, invert=False): # Scale a series to 0-1. If invert=True, hi
     return 1 - norm if invert else norm
 
 
+# Computes a risk score for each user based on various credit factors (FICO style factors)
 def compute_risk_score(df): # Compute a risk score for each user based on various credit factors
     df = df.copy()
 
@@ -116,6 +120,7 @@ def compute_risk_score(df): # Compute a risk score for each user based on variou
         "inquiries_score": 0.10,
     }
 
+    # Compute the weighted risk score for each user
     df["risk_score_raw"] = sum(
         df[col] * w for col, w in weights.items()
     )
@@ -123,9 +128,31 @@ def compute_risk_score(df): # Compute a risk score for each user based on variou
     # Scale into a familiar 300-850 credit-score-like range
     df["risk_score"] = (300 + df["risk_score_raw"] * (850 - 300)).round(0)
 
+    # Sub-scores on a 300-850 scale
+    for name, col in {
+        "payment_score": "payment_history_score",
+        "utilization_score_300_850": "utilization_score",
+        "history_score": "history_length_score",
+    }.items():
+        df[name] = (300 + df[col] * 550).round(0)
+
+    # Overall tier
+    df["risk_tier"] = pd.cut(
+        df["risk_score"], bins=[0, 579, 669, 739, 799, 850],
+        labels=["Poor", "Fair", "Good", "Very Good", "Excellent"],
+    )
+
+    # Student-friendly "spending health": spend vs income and fee drag
+    df["fee_burden"] = (df["annual_fee"] + df["subscriptions_monthly"] * 12) / df["annual_income"].replace(0, np.nan)
+    df["overspend_flag"] = df["avg_monthly_spend"] * 12 > df["annual_income"].replace(0, np.nan)
+
+    # Default risk probability (0-1), simple logistic on raw score
+    df["default_risk"] = (1 / (1 + np.exp((df["risk_score"] - 600) / 60))).round(3)
+
     return df, weights
 
 
+# Main block to generate dummy data and compute risk scores for demonstration
 if __name__ == "__main__":
     raw_df = generate_dummy_data()
     scored_df = compute_risk_score(raw_df)[0]
@@ -146,3 +173,12 @@ if __name__ == "__main__":
         "risk_score",
     ]
     print(scored_df[cols_to_show].head(20).to_string(index=False))
+
+
+
+    ## mid term agenda:
+    #work on the frontend and show how it works
+    #create a UI first and then transfer it into the app
+    #first do a browser view and then the app
+    #focus on making the UI intuitive and user-friendly
+    # work with the voice integration?? (final presentation)

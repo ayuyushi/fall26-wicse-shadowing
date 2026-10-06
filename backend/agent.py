@@ -14,12 +14,13 @@ from langchain.agents import create_agent
 from langchain.tools import tool
 from langchain_openai import ChatOpenAI
 
+# reads dummy data
 DATA_PATH = os.path.join(
     os.path.dirname(__file__), "dummy_amex_data_with_risk_scores.csv"
 )
 df = pd.read_csv(DATA_PATH)
 
-
+# helper function to find a user's row
 def _get_user_row(user_id: str) -> pd.Series:
     row = df[df["user_id"] == user_id]
     if row.empty:
@@ -29,31 +30,30 @@ def _get_user_row(user_id: str) -> pd.Series:
 
 # ---- Tools
 
-
 @tool
 def get_risk_summary(user_id: str) -> str:
-    """Get risk tier, default risk, and account status for a user_id."""
+    #Get risk tier, default risk, and account status for a user_id.
     r = _get_user_row(user_id)
     return (f"{user_id} is in the {r['risk_tier']} tier, default risk is "
             f"{r['default_risk']:.0%}, and the account status is {r['account_status']}.")
 
 @tool
 def get_subscription_cost(user_id: str) -> str:
-    """Get monthly subscription spend and annual fee for a user_id."""
+    #Get monthly subscription spend and annual fee for a user_id.
     r = _get_user_row(user_id)
     yearly = r["subscriptions_monthly"] * 12 + r["annual_fee"]
     return f"{user_id} pays about ${yearly:.0f}/year in subscriptions and card fees."
 
 @tool
 def get_credit_score(user_id: str) -> str:
-    """Get the current risk/credit score for a given user_id."""
+    #Get the current risk/credit score for a given user_id.
     row = _get_user_row(user_id)
     return f"{user_id}'s current credit score is {int(row['risk_score'])}."
 
 
 @tool
 def get_spending_summary(user_id: str) -> str:
-    """Get the average monthly spend and current balance for a user_id."""
+    #Get the average monthly spend and current balance for a user_id.
     row = _get_user_row(user_id)
     return (
         f"{user_id} spends about ${row['avg_monthly_spend']:.2f}/month on average, "
@@ -64,7 +64,7 @@ def get_spending_summary(user_id: str) -> str:
 
 @tool
 def get_fees_and_apr(user_id: str) -> str:
-    """Get the annual fee, APR, and rewards rate for a user_id's card."""
+    #Get the annual fee, APR, and rewards rate for a user_id's card.
     row = _get_user_row(user_id)
     return (
         f"{user_id}'s card has an annual fee of ${row['annual_fee']:.2f}, "
@@ -74,8 +74,8 @@ def get_fees_and_apr(user_id: str) -> str:
 
 @tool
 def get_credit_improvement_advice(user_id: str) -> str:
-    """Give advice on how a user_id could improve their credit score,
-    based on which factor is dragging their score down the most."""
+    #Give advice on how a user_id could improve their credit score,
+    #based on which factor is dragging their score down the most.
     row = _get_user_row(user_id)
 
     factors = {
@@ -107,15 +107,15 @@ def get_credit_improvement_advice(user_id: str) -> str:
 
 
 TOOLS = [
-    get_credit_score,
-    get_spending_summary,
-    get_fees_and_apr,
-    get_credit_improvement_advice,
-    get_risk_summary,
-    get_subscription_cost
+    get_credit_score, # the 300-850 score
+    get_spending_summary, # the average monthly spend and current balance
+    get_fees_and_apr, # the annual fee, APR, and rewards rate for a user_id's card
+    get_credit_improvement_advice, # advice on how to improve credit score based on weakest factor
+    get_risk_summary, # risk tier, default risk, and account status for a user_id
+    get_subscription_cost # monthly subscription spend and annual fees and card fees for a user_id
 ]
 
-
+# this sets the tone and always tells the AI to call a tool rather than guessing numbers
 SYSTEM_PROMPT = (
     "You are a friendly personal finance assistant for college students. "
     "Use the tools to answer questions about the user's credit score, "
@@ -123,13 +123,14 @@ SYSTEM_PROMPT = (
     "and non-intimidating. Always call a tool rather than guessing numbers."
 )
 
-
+# creates the mini LangChain agent
 def build_agent():
     """Builds the LangChain agent. Requires OPENAI_API_KEY to be set."""
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0) # consistent answers
     return create_agent(llm, TOOLS, system_prompt=SYSTEM_PROMPT)
 
 
+# writes both the agent and the tools to the console for demonstration
 if __name__ == "__main__":
     if os.getenv("OPENAI_API_KEY"):
         # Full agent demo (needs a real API key)

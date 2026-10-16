@@ -144,7 +144,7 @@ SYSTEM_PROMPT = (
 def build_agent():
     """Build the LangChain agent with the local Ollama model."""
     llm = ChatOllama(model="llama3.2", temperature=0)
-    return create_agent(model=llm, tools=TOOLS, prompt=SYSTEM_PROMPT)
+    return create_agent(model=llm, tools=TOOLS, system_prompt=SYSTEM_PROMPT)
 
 
 # writes both the agent and the tools to the console for demonstration

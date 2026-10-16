@@ -1,3 +1,4 @@
+/***
 import {
   Tabs,
   TabList,
@@ -113,3 +114,4 @@ const styles = StyleSheet.create({
     marginLeft: Spacing.three,
   },
 });
+***/

@@ -22,9 +22,9 @@ import pandas as pd
 
 np.random.seed(42)
 
-N_USERS = 75
+N_USERS = 100
 
-# 75 fake users for testing purposes
+# 100 fake users for testing purposes
 def generate_dummy_data(n=N_USERS):
     data = {
         "user_id": [f"user_{i:03d}" for i in range(1, n + 1)], # synthetic ID

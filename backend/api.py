@@ -1,9 +1,16 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
+from fastapi.middleware.cors import CORSMiddleware
 from agent import build_agent
 
 app = FastAPI() # create web server app
 agent = build_agent() # builds agent from agent.py
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 class Q(BaseModel):
     user_id: str # defines user
@@ -17,7 +24,4 @@ def chat(q: Q): # handles a chat request from the user
 
 
 
-# how to run?
-# 1. Install dependencies: pip install pandas numpy langchain langchain-openai fastapi uvicorn pydantic in the virtual environment
-# 2. pip freeze > requirements.txt
-# 3. Run the server: uvicorn api:app --reload
+# Run from the backend directory with: uvicorn api:app --host 0.0.0.0 --port 8000

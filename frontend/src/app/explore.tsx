@@ -1,3 +1,4 @@
+/***
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { Platform, Pressable, ScrollView, StyleSheet } from 'react-native';
@@ -178,3 +179,4 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
 });
+***/

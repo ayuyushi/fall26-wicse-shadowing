@@ -9,10 +9,14 @@ basic advice, grounded in real (dummy) data instead of hallucinating.
 """
 
 import os
+
 import pandas as pd
+from dotenv import load_dotenv
+from langchain_core.tools import tool
+from langchain_ollama import ChatOllama
 from langchain.agents import create_agent
-from langchain.tools import tool
-from langchain_openai import ChatOpenAI
+
+load_dotenv()
 
 # reads dummy data
 DATA_PATH = os.path.join(
@@ -32,28 +36,28 @@ def _get_user_row(user_id: str) -> pd.Series:
 
 @tool
 def get_risk_summary(user_id: str) -> str:
-    #Get risk tier, default risk, and account status for a user_id.
+    """Get risk tier, default risk, and account status for a user_id."""
     r = _get_user_row(user_id)
     return (f"{user_id} is in the {r['risk_tier']} tier, default risk is "
             f"{r['default_risk']:.0%}, and the account status is {r['account_status']}.")
 
 @tool
 def get_subscription_cost(user_id: str) -> str:
-    #Get monthly subscription spend and annual fee for a user_id.
+    """Get monthly subscription spend and annual fee for a user_id."""
     r = _get_user_row(user_id)
     yearly = r["subscriptions_monthly"] * 12 + r["annual_fee"]
     return f"{user_id} pays about ${yearly:.0f}/year in subscriptions and card fees."
 
 @tool
 def get_credit_score(user_id: str) -> str:
-    #Get the current risk/credit score for a given user_id.
+    """Get the current risk/credit score for a given user_id."""
     row = _get_user_row(user_id)
     return f"{user_id}'s current credit score is {int(row['risk_score'])}."
 
 
 @tool
 def get_spending_summary(user_id: str) -> str:
-    #Get the average monthly spend and current balance for a user_id.
+    """Get the average monthly spend and current balance for a user_id."""
     row = _get_user_row(user_id)
     return (
         f"{user_id} spends about ${row['avg_monthly_spend']:.2f}/month on average, "
@@ -64,7 +68,7 @@ def get_spending_summary(user_id: str) -> str:
 
 @tool
 def get_fees_and_apr(user_id: str) -> str:
-    #Get the annual fee, APR, and rewards rate for a user_id's card.
+    """Get the annual fee, APR, and rewards rate for a user_id's card."""
     row = _get_user_row(user_id)
     return (
         f"{user_id}'s card has an annual fee of ${row['annual_fee']:.2f}, "
@@ -73,9 +77,20 @@ def get_fees_and_apr(user_id: str) -> str:
 
 
 @tool
+def get_credit_factors(user_id: str) -> str:
+    """Get credit utilization, account age, number of open accounts, and recent hard inquiries for a user_id."""
+    r = _get_user_row(user_id)
+    return (
+        f"{user_id} is using {r['utilization_ratio']:.0%} of their credit limit, "
+        f"has had their account for {int(r['account_age_months'])} months, "
+        f"has {int(r['num_open_accounts'])} open accounts, and "
+        f"{int(r['hard_inquiries_last_12mo'])} hard inquiries in the last 12 months."
+    )
+
+@tool
 def get_credit_improvement_advice(user_id: str) -> str:
-    #Give advice on how a user_id could improve their credit score,
-    #based on which factor is dragging their score down the most.
+    """Give advice on how a user_id could improve their credit score,
+    based on which factor is dragging their score down the most."""
     row = _get_user_row(user_id)
 
     factors = {
@@ -88,15 +103,15 @@ def get_credit_improvement_advice(user_id: str) -> str:
     weakest = min(factors, key=factors.get)
 
     advice_map = {
-        "payment history": "Focus on making every payment on time going forward — "
+        "payment history": "Focus on making every payment on time going forward: "
         "this is the single biggest factor in your score.",
         "credit utilization": "Try to pay down your balance so it's under 30% of "
-        "your credit limit — high utilization is hurting your score.",
+        "your credit limit:high utilization is hurting your score.",
         "credit history length": "This factor improves naturally over time simply "
         "by keeping your account open and in good standing.",
         "credit mix": "Consider whether you need another type of credit account, "
-        "but don't open new accounts just for this — the impact is small.",
-        "recent inquiries": "Avoid applying for new credit for a while — recent "
+        "but don't open new accounts just for this: the impact is small.",
+        "recent inquiries": "Avoid applying for new credit for a while: recent "
         "hard inquiries are pulling your score down.",
     }
 
@@ -112,7 +127,8 @@ TOOLS = [
     get_fees_and_apr, # the annual fee, APR, and rewards rate for a user_id's card
     get_credit_improvement_advice, # advice on how to improve credit score based on weakest factor
     get_risk_summary, # risk tier, default risk, and account status for a user_id
-    get_subscription_cost # monthly subscription spend and annual fees and card fees for a user_id
+    get_subscription_cost, # monthly subscription spend and annual fees and card fees for a user_id
+    get_credit_factors # credit utilization, account age, number of open accounts, and recent hard inquiries for a user_id
 ]
 
 # this sets the tone and always tells the AI to call a tool rather than guessing numbers
@@ -121,19 +137,19 @@ SYSTEM_PROMPT = (
     "Use the tools to answer questions about the user's credit score, "
     "spending, fees, and how to improve their credit. Keep answers short "
     "and non-intimidating. Always call a tool rather than guessing numbers."
+    "If you need clarification, ask the user for more information. If you don't know the answer, say so."
 )
 
 # creates the mini LangChain agent
 def build_agent():
-    """Builds the LangChain agent. Requires OPENAI_API_KEY to be set."""
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0) # consistent answers
-    return create_agent(llm, TOOLS, system_prompt=SYSTEM_PROMPT)
+    """Build the LangChain agent with the local Ollama model."""
+    llm = ChatOllama(model="llama3.2", temperature=0)
+    return create_agent(model=llm, tools=TOOLS, prompt=SYSTEM_PROMPT)
 
 
 # writes both the agent and the tools to the console for demonstration
 if __name__ == "__main__":
-    if os.getenv("OPENAI_API_KEY"):
-        # Full agent demo (needs a real API key)
+    try:
         agent = build_agent()
         response = agent.invoke(
             {
@@ -146,8 +162,8 @@ if __name__ == "__main__":
             }
         )
         print("\nFINAL ANSWER:\n", response["messages"][-1].content)
-    else:
-        # No API key available 
-        print("No OPENAI_API_KEY set — demoing tools directly (no LLM):\n")
+    except Exception as exc:
+        print(f"Ollama model is unavailable: {exc}\n")
+        print("Demoing tools directly (no LLM):\n")
         for t in TOOLS:
             print(t.invoke({"user_id": "user_001"}))

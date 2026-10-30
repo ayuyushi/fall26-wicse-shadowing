@@ -28,19 +28,3 @@ the computer's LAN address (for example, `http://192.168.1.20:8000`) before
 starting Expo; the phone and computer must be on the same network. Android
 emulators may use `http://10.0.2.2:8000`.
 
-
-feature to type and ask questions
-you can have voice enabled credit scoring but also enable chat based questions
-download transcript options
-premade question templates are also available 
-!!! sell idea as accessible financial assistant !!!
-show 50% of what you wanna make
-pull data from backend into the UI
-say the bot is a work in progress
-chat enabled with basic questions
-prioritze frontend and backend connection
-user authencation (?? can do this after the midterm)
-what you accomplished in the midterm
-what you want to accomplish in the final presentation
-what you're making so far 
-show what you have done so far 

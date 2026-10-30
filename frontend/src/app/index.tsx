@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Animated, Easing, KeyboardAvoidingView, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
@@ -34,9 +34,23 @@ async function askAgent(text: string): Promise<string> {
   return data.reply;
 }
 
-function Orb({ state }: { state: OrbState }) {
-  const scale = useRef(new Animated.Value(1)).current;
+function Orb({
+  state,
+  paused,
+  color,
+}: {
+  state: OrbState;
+  paused: boolean;
+  color: string;
+}) {
+  const [scale] = useState(() => new Animated.Value(1));
   useEffect(() => {
+    if (paused) {
+      scale.stopAnimation();
+      scale.setValue(1);
+      return;
+    }
+
     const duration = state === "thinking" ? 500 : 2200;
     const amount = state === "thinking" ? 1.12 : 1.05;
     const loop = Animated.loop(
@@ -47,14 +61,55 @@ function Orb({ state }: { state: OrbState }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [state]);
-  return <Animated.View style={[styles.orb, { transform: [{ scale }] }]} />;
+  }, [paused, scale, state]);
+  return (
+    <Animated.View
+      accessible={false}
+      style={[styles.orb, { backgroundColor: color, transform: [{ scale }] }]}
+    />
+  );
 }
 
 export default function Home() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
+  const [orbPaused, setOrbPaused] = useState(false);
+  const [dyslexiaFriendly, setDyslexiaFriendly] = useState(false);
+  const [highContrast, setHighContrast] = useState(false);
+  const [fontScale, setFontScale] = useState(1);
+  const [lineSpacing, setLineSpacing] = useState(1.4);
+
+  const colors = highContrast
+    ? {
+        background: "#000000",
+        text: "#FFFFFF",
+        secondaryText: "#FFFFFF",
+        surface: "#1A1A1A",
+        surfaceText: "#FFFFFF",
+        accent: "#FFFF00",
+        accentText: "#000000",
+        border: "#FFFFFF",
+        orb: "#FFFF00",
+      }
+    : {
+        background: "#F5F9FF",
+        text: "#22277A",
+        secondaryText: "#22277A",
+        surface: "#FFFFFF",
+        surfaceText: "#22277A",
+        accent: "#4066E0",
+        accentText: "#FFFFFF",
+        border: "#4066E0",
+        orb: "#4066E0",
+      };
+  const readableFontFamily = dyslexiaFriendly
+    ? Platform.select({
+        ios: "Verdana",
+        web: "Verdana, Arial, sans-serif",
+        default: "sans-serif",
+      })
+    : undefined;
 
   async function send(text: string) {
     const question = text.trim();
@@ -81,40 +136,258 @@ export default function Home() {
   }
 
   const suggestions = ["What's my credit score?", "What fees am I paying?", "How can I improve my score?", "What is my monthly subscription cost?", "What is my credit utilization?", "What is my credit history length?", "What is my credit mix?", "What are recent inquiries on my account?"];
+  const controlTextStyle = {
+    color: colors.text,
+    fontFamily: readableFontFamily,
+    fontSize: 13 * fontScale,
+    letterSpacing: dyslexiaFriendly ? 0.5 : 0,
+    lineHeight: 18 * fontScale * lineSpacing,
+  };
+  const controlButtonStyle = [
+    styles.controlButton,
+    {
+      backgroundColor: highContrast ? colors.surface : "#DDEBFF",
+      borderColor: colors.border,
+    },
+  ];
+  const activeControlButtonStyle = [
+    styles.controlButton,
+    {
+      backgroundColor: colors.accent,
+      borderColor: colors.border,
+    },
+  ];
+  const controlButtonTextStyle = [
+    styles.controlButtonText,
+    controlTextStyle,
+    { color: colors.text },
+  ];
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <Text style={styles.greeting}>Hi, how can I help you?</Text>
-      <View style={styles.orbWrap}>
-        <Orb state={thinking ? "thinking" : "idle"} />
+    <KeyboardAvoidingView
+      style={[styles.screen, { backgroundColor: colors.background }]}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <Text
+        accessibilityRole="header"
+        style={[
+          styles.greeting,
+          {
+            color: colors.text,
+            fontFamily: readableFontFamily,
+            fontSize: 22 * fontScale,
+            lineHeight: 28 * fontScale * lineSpacing,
+            letterSpacing: dyslexiaFriendly ? 0.5 : 0,
+          },
+        ]}>
+        Welcome to LUCI! How can I help you today?
+      </Text>
+
+      <View style={styles.accessibilitySettings}>
+        <Text
+          accessibilityRole="header"
+          style={[
+            controlTextStyle,
+            { color: colors.text, fontWeight: "600", textAlign: "center" },
+          ]}>
+          Accessibility settings
+        </Text>
+        <View style={styles.settingsRow}>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="Dyslexia-friendly font"
+            accessibilityState={{ checked: dyslexiaFriendly }}
+            onPress={() => setDyslexiaFriendly((enabled) => !enabled)}
+            style={dyslexiaFriendly ? activeControlButtonStyle : controlButtonStyle}>
+            <Text style={[
+              controlButtonTextStyle,
+              dyslexiaFriendly && { color: colors.accentText },
+            ]}>
+              Dyslexia-friendly font {dyslexiaFriendly ? "On" : "Off"}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="High contrast"
+            accessibilityState={{ checked: highContrast }}
+            onPress={() => setHighContrast((enabled) => !enabled)}
+            style={highContrast ? activeControlButtonStyle : controlButtonStyle}>
+            <Text style={[
+              controlButtonTextStyle,
+              highContrast && { color: colors.accentText },
+            ]}>High contrast {highContrast ? "On" : "Off"}</Text>
+          </Pressable>
+        </View>
+        <View style={styles.settingsRow}>
+          <Text
+            accessibilityRole="text"
+            style={[controlTextStyle, { color: colors.text }]}>
+            Text size {Math.round(fontScale * 100)}%
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Zoom out text"
+            accessibilityState={{ disabled: fontScale <= 0.9 }}
+            disabled={fontScale <= 0.9}
+            onPress={() => setFontScale((size) => Math.max(0.9, +(size - 0.1).toFixed(1)))}
+            style={controlButtonStyle}>
+            <Text style={controlButtonTextStyle}>A−</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Zoom in text"
+            accessibilityState={{ disabled: fontScale >= 1.5 }}
+            disabled={fontScale >= 1.5}
+            onPress={() => setFontScale((size) => Math.min(1.5, +(size + 0.1).toFixed(1)))}
+            style={controlButtonStyle}>
+            <Text style={controlButtonTextStyle}>A+</Text>
+          </Pressable>
+          <Text style={[controlTextStyle, { color: colors.text }]}>
+            Line spacing {lineSpacing.toFixed(1)}x
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Decrease line spacing"
+            accessibilityState={{ disabled: lineSpacing <= 1.2 }}
+            disabled={lineSpacing <= 1.2}
+            onPress={() => setLineSpacing((spacing) => Math.max(1.2, +(spacing - 0.2).toFixed(1)))}
+            style={controlButtonStyle}>
+            <Text style={controlButtonTextStyle}>−</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Increase line spacing"
+            accessibilityState={{ disabled: lineSpacing >= 2 }}
+            disabled={lineSpacing >= 2}
+            onPress={() => setLineSpacing((spacing) => Math.min(2, +(spacing + 0.2).toFixed(1)))}
+            style={controlButtonStyle}>
+            <Text style={controlButtonTextStyle}>+</Text>
+          </Pressable>
+        </View>
       </View>
 
-      <ScrollView style={styles.chat} contentContainerStyle={{ gap: 8, padding: 16 }}>
+      <View style={styles.orbWrap}>
+        <Orb
+          state={thinking ? "thinking" : "idle"}
+          paused={orbPaused}
+          color={colors.orb}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={orbPaused ? "Resume orb animation" : "Pause orb animation"}
+          accessibilityState={{ checked: orbPaused }}
+          onPress={() => setOrbPaused((paused) => !paused)}
+          style={[
+            styles.orbButton,
+            { backgroundColor: colors.accent },
+          ]}>
+          <Text
+            style={[
+              controlTextStyle,
+              { color: highContrast ? colors.accentText : "#FFFFFF", fontWeight: "600" },
+            ]}>
+            {orbPaused ? "Resume orb animation" : "Pause orb animation"}
+          </Text>
+        </Pressable>
+      </View>
+
+      <ScrollView
+        accessibilityLabel="Chat messages and suggested questions"
+        style={styles.chat}
+        contentContainerStyle={{ gap: 8, padding: 16 }}>
         {messages.length === 0 &&
           suggestions.map((s) => (
-            <Pressable key={s} style={styles.chip} onPress={() => send(s)}>
-              <Text style={styles.chipText}>{s}</Text>
+            <Pressable
+              key={s}
+              accessibilityRole="button"
+              onPress={() => send(s)}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: highContrast ? colors.surface : "#DDEBFF",
+                  borderColor: colors.border,
+                },
+              ]}>
+              <Text
+                style={[
+                  controlTextStyle,
+                  { color: colors.text },
+                ]}>
+                {s}
+              </Text>
             </Pressable>
           ))}
         {messages.map((m, i) => (
-          <View key={i} style={[styles.bubble, m.role === "user" ? styles.user : styles.bot]}>
-            <Text style={m.role === "user" ? styles.userText : styles.botText}>{m.text}</Text>
+          <View
+            key={i}
+            style={[
+              styles.bubble,
+              m.role === "user"
+                ? {
+                    backgroundColor: colors.accent,
+                    alignSelf: "flex-end",
+                  }
+                : {
+                    backgroundColor: colors.surface,
+                    alignSelf: "flex-start",
+                    borderColor: colors.border,
+                    borderWidth: highContrast ? 1 : 0,
+                  },
+            ]}>
+            <Text
+              style={[
+                controlTextStyle,
+                {
+                  color: m.role === "user" ? colors.accentText : colors.surfaceText,
+                },
+              ]}>
+              {m.text}
+            </Text>
           </View>
         ))}
-        {thinking && <Text style={styles.hint}>Thinking...</Text>}
+        {thinking && (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[
+              controlTextStyle,
+              { color: colors.secondaryText, textAlign: "center" },
+            ]}>
+            Thinking...
+          </Text>
+        )}
       </ScrollView>
 
       <View style={styles.inputRow}>
         <TextInput
-          style={styles.input}
+          accessibilityLabel="Ask about your credit"
+          placeholderTextColor={highContrast ? "#FFFFFF" : "#60646C"}
+          style={[
+            styles.input,
+            controlTextStyle,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderWidth: highContrast ? 1 : 0,
+              color: colors.surfaceText,
+            },
+          ]}
           value={input}
           onChangeText={setInput}
           placeholder="Ask about your credit..."
           onSubmitEditing={() => send(input)}
           returnKeyType="send"
         />
-        <Pressable style={styles.send} onPress={() => send(input)}>
-          <Text style={{ color: "white", fontWeight: "600" }}>Send</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
+          onPress={() => send(input)}
+          style={[styles.send, { backgroundColor: colors.accent }]}>
+          <Text
+            style={[
+              controlTextStyle,
+              { color: colors.accentText, fontWeight: "600" },
+            ]}>
+            Send
+          </Text>
         </Pressable>
       </View>
     </KeyboardAvoidingView>
@@ -122,23 +395,21 @@ export default function Home() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#F5F9FF" },
-  greeting: { fontSize: 22, color: "#22277A", textAlign: "center", marginTop: 56 },
-  orbWrap: { alignItems: "center", marginVertical: 20 },
+  screen: { flex: 1 },
+  greeting: { textAlign: "center", marginTop: 24, marginBottom: 12, paddingHorizontal: 12 },
+  accessibilitySettings: { gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  settingsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "center" },
+  controlButton: { minHeight: 44, minWidth: 44, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  controlButtonText: { textAlign: "center" },
+  orbWrap: { alignItems: "center", marginVertical: 8, gap: 8 },
   orb: { width: 160, height: 160, borderRadius: 80, backgroundColor: "#4066E0", shadowColor: "#8B93FF", shadowRadius: 30, shadowOpacity: 0.9, shadowOffset: { width: 0, height: 0 } },
   chat: { flex: 1 },
-  chip: { backgroundColor: "#DDEBFF", padding: 12, borderRadius: 16, alignSelf: "center" },
-  chipText: { color: "#22277A" },
+  chip: { padding: 12, borderRadius: 16, borderWidth: 1, alignSelf: "center", minHeight: 44, justifyContent: "center" },
   bubble: { padding: 12, borderRadius: 16, maxWidth: "85%" },
-  user: { backgroundColor: "#4066E0", alignSelf: "flex-end" },
-  bot: { backgroundColor: "#FFFFFF", alignSelf: "flex-start" },
-  userText: { color: "white" },
-  botText: { color: "#22277A" },
-  hint: { color: "#8B93FF", textAlign: "center" },
-  inputRow: { flexDirection: "row", padding: 12, gap: 8 },
-  input: { flex: 1, backgroundColor: "white", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10 },
-  send: { backgroundColor: "#8B93FF", borderRadius: 20, paddingHorizontal: 18, justifyContent: "center" },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, },
+  orbButton: { minHeight: 44, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, justifyContent: "center", alignItems: "center" },
+  inputRow: { flexDirection: "row", padding: 12, gap: 8, alignItems: "stretch" },
+  input: { flex: 1, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, minHeight: 44 },
+  send: { borderRadius: 20, paddingHorizontal: 18, justifyContent: "center", alignItems: "center", minHeight: 44 },
 });
 
 

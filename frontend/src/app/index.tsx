@@ -3,6 +3,10 @@ import {
   Animated, Easing, KeyboardAvoidingView, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
+import {
+  ExpoSpeechRecognitionModule,
+  useSpeechRecognitionEvent,
+} from "expo-speech-recognition";
 
 const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000"
@@ -74,11 +78,37 @@ export default function Home() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState("");
   const [orbPaused, setOrbPaused] = useState(false);
   const [dyslexiaFriendly, setDyslexiaFriendly] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [fontScale, setFontScale] = useState(1);
   const [lineSpacing, setLineSpacing] = useState(1.4);
+
+  useSpeechRecognitionEvent("start", () => {
+    setListening(true);
+    setVoiceError("");
+  });
+  useSpeechRecognitionEvent("end", () => setListening(false));
+  useSpeechRecognitionEvent("result", (event) => {
+    const transcript = event.results[0]?.transcript.trim();
+    if (!transcript) return;
+    setInput(transcript);
+    if (event.isFinal) {
+      setListening(false);
+      setVoiceError("");
+      void send(transcript);
+    }
+  });
+  useSpeechRecognitionEvent("error", (event) => {
+    setListening(false);
+    setVoiceError(`Speech recognition error (${event.error}): ${event.message}`);
+  });
+  useSpeechRecognitionEvent("nomatch", () => {
+    setListening(false);
+    setVoiceError("I didn't catch that. Please try speaking again.");
+  });
 
   const colors = highContrast
     ? {
@@ -132,6 +162,38 @@ export default function Home() {
       ]);
     } finally {
       setThinking(false);
+    }
+  }
+
+  async function toggleVoiceInput() {
+    if (listening) {
+      ExpoSpeechRecognitionModule.stop();
+      return;
+    }
+    if (!ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
+      setVoiceError("Speech recognition isn't available in this browser or on this device.");
+      return;
+    }
+
+    try {
+      const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      if (!permission.granted) {
+        setVoiceError("Allow microphone and speech-recognition access to use voice input.");
+        return;
+      }
+
+      setVoiceError("");
+      ExpoSpeechRecognitionModule.start({
+        lang: "en-US",
+        interimResults: true,
+        continuous: false,
+        addsPunctuation: true,
+        contextualStrings: ["credit score", "APR", "credit utilization"],
+      });
+    } catch (error) {
+      console.error("Could not start speech recognition:", error);
+      const detail = error instanceof Error ? error.message : "Unknown error.";
+      setVoiceError(`Could not start speech recognition. (${detail})`);
     }
   }
 
@@ -356,6 +418,22 @@ export default function Home() {
         )}
       </ScrollView>
 
+      {(listening || voiceError.length > 0) && (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[
+            controlTextStyle,
+            {
+              color: voiceError
+                ? (highContrast ? colors.accent : "#B00020")
+                : colors.secondaryText,
+              textAlign: "center",
+              paddingHorizontal: 12,
+            },
+          ]}>
+          {listening ? "Listening... Speak your question." : voiceError}
+        </Text>
+      )}
       <View style={styles.inputRow}>
         <TextInput
           accessibilityLabel="Ask about your credit"
@@ -389,6 +467,29 @@ export default function Home() {
             Send
           </Text>
         </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={listening ? "Stop voice input" : "Use voice"}
+          accessibilityState={{ disabled: thinking, checked: listening }}
+          disabled={thinking}
+          onPress={() => void toggleVoiceInput()}
+          style={[
+            styles.send,
+            {
+              backgroundColor: listening && !highContrast
+                ? "#B00020"
+                : colors.accent,
+            },
+            thinking && styles.disabledButton,
+          ]}>
+          <Text
+            style={[
+              controlTextStyle,
+              { color: colors.accentText, fontWeight: "600" },
+            ]}>
+            {listening ? "Stop" : "Use voice"}
+          </Text>
+        </Pressable>
       </View>
     </KeyboardAvoidingView>
   );
@@ -410,6 +511,7 @@ const styles = StyleSheet.create({
   inputRow: { flexDirection: "row", padding: 12, gap: 8, alignItems: "stretch" },
   input: { flex: 1, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, minHeight: 44 },
   send: { borderRadius: 20, paddingHorizontal: 18, justifyContent: "center", alignItems: "center", minHeight: 44 },
+  disabledButton: { opacity: 0.5 },
 });
 
 

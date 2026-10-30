@@ -26,6 +26,13 @@
     "plugins": [
       "expo-router",
       [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow LUCI to access your microphone for voice questions.",
+          "speechRecognitionPermission": "Allow LUCI to transcribe your voice questions."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#208AEF",

@@ -89,8 +89,7 @@ def get_credit_factors(user_id: str) -> str:
 
 @tool
 def get_credit_improvement_advice(user_id: str) -> str:
-    """Give advice on how a user_id could improve their credit score,
-    based on which factor is dragging their score down the most."""
+    """Give data-based credit guidance for the weakest factor in this demo's model."""
     row = _get_user_row(user_id)
 
     factors = {
@@ -102,22 +101,67 @@ def get_credit_improvement_advice(user_id: str) -> str:
     }
     weakest = min(factors, key=factors.get)
 
-    advice_map = {
-        "payment history": "Focus on making every payment on time going forward: "
-        "this is the single biggest factor in your score.",
-        "credit utilization": "Try to pay down your balance so it's under 30% of "
-        "your credit limit:high utilization is hurting your score.",
-        "credit history length": "This factor improves naturally over time simply "
-        "by keeping your account open and in good standing.",
-        "credit mix": "Consider whether you need another type of credit account, "
-        "but don't open new accounts just for this: the impact is small.",
-        "recent inquiries": "Avoid applying for new credit for a while: recent "
-        "hard inquiries are pulling your score down.",
-    }
+    if weakest == "payment history":
+        late_payments = int(row["late_payments"])
+        on_time_payments = int(row["on_time_payments"])
+        total_payments = late_payments + on_time_payments
+        advice = (
+            f"The data lists {late_payments} late and {on_time_payments} on-time "
+            f"payments ({total_payments} total). Focus on making upcoming payments "
+            "by their due dates."
+        )
+        if not bool(row["autopay_on"]):
+            advice += " A due-date reminder or autopay may help you stay on track."
+    elif weakest == "credit utilization":
+        balance = float(row["current_balance"])
+        credit_limit = float(row["credit_limit"])
+        utilization = float(row["utilization_ratio"])
+        if credit_limit > 0:
+            target_balance = credit_limit * 0.30
+            amount_to_target = max(0.0, balance - target_balance)
+            if utilization > 0.30:
+                advice = (
+                    f"The listed balance is ${balance:,.2f} on a "
+                    f"${credit_limit:,.2f} limit ({utilization:.0%} utilization). "
+                    f"For a 30% utilization guideline, the balance would be about "
+                    f"${target_balance:,.2f} or less—roughly ${amount_to_target:,.2f} "
+                    "below the listed balance."
+                )
+            else:
+                advice = (
+                    f"The listed balance is ${balance:,.2f} on a "
+                    f"${credit_limit:,.2f} limit ({utilization:.0%} utilization), "
+                    "already below the common 30% guideline."
+                )
+        else:
+            advice = "The credit limit is missing or invalid, so utilization guidance is unavailable."
+    elif weakest == "credit history length":
+        account_age_months = int(row["account_age_months"])
+        advice = (
+            f"The listed account is {account_age_months} months old "
+            f"(about {account_age_months / 12:.1f} years). Account age takes time "
+            "to build; consider keeping it open if it remains affordable and in good standing."
+        )
+    elif weakest == "credit mix":
+        open_accounts = int(row["num_open_accounts"])
+        advice = (
+            f"The data lists {open_accounts} open credit "
+            f"{'account' if open_accounts == 1 else 'accounts'}. LUCI treats "
+            "that as a weak mix signal, but don't take on debt or open an account just "
+            "to change this estimate."
+        )
+    else:
+        inquiries = int(row["hard_inquiries_last_12mo"])
+        advice = (
+            f"The data lists {inquiries} hard "
+            f"{'inquiry' if inquiries == 1 else 'inquiries'} in the last 12 months. "
+            "Apply for new credit only when you need it, since applications can result "
+            "in hard inquiries."
+        )
 
     return (
-        f"For {user_id}, the biggest factor holding back your score is "
-        f"{weakest}. {advice_map[weakest]}"
+        f"In LUCI's scoring model, {weakest} is the weakest factor for "
+        f"{user_id}. {advice}"
     )
 
 
@@ -140,7 +184,6 @@ SYSTEM_PROMPT = (
     "If you need clarification, ask the user for more information. If you don't know the answer, say so."
     "If the user asks for advice, give it based on the data you can access through the tools."
     "Do not include information that is not in the tools or the data. Do not make up numbers or advice."
-    "Also be sure to always include the user_id in your answer so for example, Hello user_001! and then give the rest of the answer. However, do not include any other personal information about the user."
 )
 
 # creates the mini LangChain agent

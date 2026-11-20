@@ -113,7 +113,7 @@ const NUMERIC_FIELDS: NumericField[] = [
   {
     key: "account_age_months",
     label: "Account age (months)",
-    description: "How many months this credit account has been open.",
+    description: "How many months has the account been open?",
     keyboardType: "numeric",
     integer: true,
   },
@@ -148,7 +148,7 @@ const NUMERIC_FIELDS: NumericField[] = [
   {
     key: "num_open_accounts",
     label: "Open credit accounts",
-    description: "How many credit accounts are currently open.",
+    description: "How many credit accounts do you currently have open?",
     keyboardType: "numeric",
     integer: true,
   },
@@ -190,21 +190,21 @@ const NUMERIC_FIELDS: NumericField[] = [
   {
     key: "age",
     label: "Age (years)",
-    description: "The age of the synthetic account holder.",
+    description: "Enter your age.",
     keyboardType: "numeric",
     integer: true,
   },
   {
     key: "annual_income",
     label: "Annual income ($)",
-    description: "The account holder's estimated income for one year.",
+    description: "Enter your estimated annual income.",
     keyboardType: "decimal-pad",
     integer: false,
   },
   {
     key: "num_cards",
     label: "Number of cards",
-    description: "How many credit cards the account holder has.",
+    description: "How many credit cards you have?",
     keyboardType: "numeric",
     integer: true,
   },
@@ -593,14 +593,14 @@ function ProfileEditor({ email }: { email: string }) {
         ))}
         <DropdownField
           label="Country"
-          description="Select the country associated with this synthetic account."
+          description="Select the country associated with your account."
           value={form.country}
           options={COUNTRY_OPTIONS}
           onChange={(value) => setForm((current) => ({ ...current, country: value }))}
         />
         <DropdownField
           label="Account status"
-          description="Choose the current standing of this credit card."
+          description="Choose the current standing of your credit card."
           value={form.account_status}
           options={ACCOUNT_STATUS_OPTIONS}
           onChange={(value) =>
@@ -692,7 +692,7 @@ function ProfileEditor({ email }: { email: string }) {
             <AccessibleText
               accessibilityRole="header"
               style={[styles.resultTitle, { color: colors.text }]}>
-              Generated synthetic profile
+              Edited user profile.
             </AccessibleText>
             {preview.map((row) => (
               <View key={row.user_id} style={styles.previewRow}>

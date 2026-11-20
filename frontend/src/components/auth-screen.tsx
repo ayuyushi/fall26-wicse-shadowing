@@ -122,7 +122,7 @@ export function AuthScreen({
             </AccessibleText>
           </Pressable>
           <AccessibleText style={[styles.demoNote, { color: colors.secondaryText }]}>
-            Prototype sign-in only: credentials are not saved or verified.
+            NOTE: This is a prototype sign-in only. Credentials are not saved or verified. Database will be integrated in the future.
           </AccessibleText>
         </View>
       </ScrollView>

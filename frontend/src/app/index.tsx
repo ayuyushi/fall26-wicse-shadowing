@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { router } from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import {
   Animated, Easing, KeyboardAvoidingView, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
@@ -7,21 +8,24 @@ import {
   ExpoSpeechRecognitionModule,
   useSpeechRecognitionEvent,
 } from "expo-speech-recognition";
+import { AuthScreen } from "@/components/auth-screen";
+import { useAuth } from "@/components/auth-context";
+import { useAccessibility, useAccessibilityColors } from "@/components/accessibility-context";
 
 const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000"
 ).replace(/\/+$/, "");
 const API_URL = `${API_BASE_URL}/chat`;
-const USER_ID = "user_001";
 
 type Msg = { role: "user" | "assistant"; text: string };
 type OrbState = "idle" | "thinking";
 
-async function askAgent(text: string): Promise<string> {
+async function askAgent(userId: string, text: string, signal: AbortSignal): Promise<string> {
   const res = await fetch(API_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: USER_ID, text }),
+    body: JSON.stringify({ user_id: userId, text }),
+    signal,
   });
   if (!res.ok) {
     throw new Error(`Backend returned HTTP ${res.status}.`);
@@ -75,6 +79,20 @@ function Orb({
 }
 
 export default function Home() {
+  const { email, signIn, signOut } = useAuth();
+  if (email === null) {
+    return <AuthScreen onAuthenticated={signIn} />;
+  }
+  return <ChatScreen userId={email} onSignOut={signOut} />;
+}
+
+function ChatScreen({
+  userId,
+  onSignOut,
+}: {
+  userId: string;
+  onSignOut: () => void;
+}) {
   const { width } = useWindowDimensions();
   const isWideScreen = width >= 900;
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -82,59 +100,68 @@ export default function Home() {
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState("");
-  const [orbPaused, setOrbPaused] = useState(false);
-  const [dyslexiaFriendly, setDyslexiaFriendly] = useState(false);
-  const [highContrast, setHighContrast] = useState(false);
-  const [fontScale, setFontScale] = useState(1);
-  const [lineSpacing, setLineSpacing] = useState(1.4);
+  const {
+    dyslexiaFriendly,
+    highContrast,
+    fontScale,
+    lineSpacing,
+    orbPaused,
+    setOrbPaused,
+  } = useAccessibility();
+  const colors = useAccessibilityColors();
+  const [showFaq, setShowFaq] = useState(false);
+  const activeRequest = useRef<AbortController | null>(null);
+  const finalVoiceTranscript = useRef("");
+  const submitVoiceOnStop = useRef(false);
 
   useSpeechRecognitionEvent("start", () => {
     setListening(true);
     setVoiceError("");
   });
-  useSpeechRecognitionEvent("end", () => setListening(false));
+  useSpeechRecognitionEvent("end", () => {
+    setListening(false);
+    if (submitVoiceOnStop.current) {
+      submitVoiceOnStop.current = false;
+      const transcript = finalVoiceTranscript.current.trim();
+      finalVoiceTranscript.current = "";
+      if (transcript) {
+        void send(transcript);
+      } else {
+        setVoiceError("I didn't catch that. Please try speaking again.");
+      }
+    }
+  });
   useSpeechRecognitionEvent("result", (event) => {
-    const transcript = event.results[0]?.transcript.trim();
+    const transcript = event.results.map((result) => result.transcript).join(" ").trim();
     if (!transcript) return;
-    setInput(transcript);
     if (event.isFinal) {
-      setListening(false);
-      setVoiceError("");
-      void send(transcript);
+      const previous = finalVoiceTranscript.current;
+      const normalizedPrevious = previous.toLowerCase();
+      const normalizedTranscript = transcript.toLowerCase();
+      const combined = !previous
+        ? transcript
+        : normalizedTranscript.startsWith(normalizedPrevious)
+          ? transcript
+          : normalizedPrevious.endsWith(normalizedTranscript)
+            ? previous
+            : `${previous} ${transcript}`;
+      finalVoiceTranscript.current = combined;
+      setInput(combined);
+    } else {
+      setInput([finalVoiceTranscript.current, transcript].filter(Boolean).join(" "));
     }
   });
   useSpeechRecognitionEvent("error", (event) => {
     setListening(false);
+    submitVoiceOnStop.current = false;
     setVoiceError(`Speech recognition error (${event.error}): ${event.message}`);
   });
   useSpeechRecognitionEvent("nomatch", () => {
     setListening(false);
+    submitVoiceOnStop.current = false;
     setVoiceError("I didn't catch that. Please try speaking again.");
   });
 
-  const colors = highContrast
-    ? {
-        background: "#000000",
-        text: "#FFFFFF",
-        secondaryText: "#FFFFFF",
-        surface: "#1A1A1A",
-        surfaceText: "#FFFFFF",
-        accent: "#FFFF00",
-        accentText: "#000000",
-        border: "#FFFFFF",
-        orb: "#FFFF00",
-      }
-    : {
-        background: "#F5F9FF",
-        text: "#22277A",
-        secondaryText: "#22277A",
-        surface: "#FFFFFF",
-        surfaceText: "#22277A",
-        accent: "#4066E0",
-        accentText: "#FFFFFF",
-        border: "#4066E0",
-        orb: "#4066E0",
-      };
   const readableFontFamily = dyslexiaFriendly
     ? Platform.select({
         ios: "Verdana",
@@ -145,14 +172,18 @@ export default function Home() {
 
   async function send(text: string) {
     const question = text.trim();
-    if (!question || thinking) return;
+    if (!question || activeRequest.current) return;
     setMessages((m) => [...m, { role: "user", text: question }]);
+    setShowFaq(false);
     setInput("");
     setThinking(true);
+    const controller = new AbortController();
+    activeRequest.current = controller;
     try {
-      const reply = await askAgent(question);
+      const reply = await askAgent(userId, question, controller.signal);
       setMessages((m) => [...m, { role: "assistant", text: reply }]);
     } catch (e) {
+      if (e instanceof Error && e.name === "AbortError") return;
       console.error("Chat request failed:", e);
       const detail = e instanceof Error ? e.message : "Unknown network error.";
       setMessages((m) => [
@@ -163,12 +194,24 @@ export default function Home() {
         },
       ]);
     } finally {
-      setThinking(false);
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+        setThinking(false);
+      }
     }
+  }
+
+  function cancelRequest() {
+    if (!activeRequest.current) return;
+    activeRequest.current.abort();
+    activeRequest.current = null;
+    setThinking(false);
+    setMessages((current) => [...current, { role: "assistant", text: "Request cancelled." }]);
   }
 
   async function toggleVoiceInput() {
     if (listening) {
+      submitVoiceOnStop.current = true;
       ExpoSpeechRecognitionModule.stop();
       return;
     }
@@ -185,10 +228,13 @@ export default function Home() {
       }
 
       setVoiceError("");
+      setInput("");
+      finalVoiceTranscript.current = "";
+      submitVoiceOnStop.current = false;
       ExpoSpeechRecognitionModule.start({
         lang: "en-US",
         interimResults: true,
-        continuous: false,
+        continuous: true,
         addsPunctuation: true,
         contextualStrings: ["credit score", "APR", "credit utilization"],
       });
@@ -207,26 +253,6 @@ export default function Home() {
     letterSpacing: dyslexiaFriendly ? 0.5 : 0,
     lineHeight: 18 * fontScale * lineSpacing,
   };
-  const controlButtonStyle = [
-    styles.controlButton,
-    {
-      backgroundColor: highContrast ? colors.surface : "#DDEBFF",
-      borderColor: colors.border,
-    },
-  ];
-  const activeControlButtonStyle = [
-    styles.controlButton,
-    {
-      backgroundColor: colors.accent,
-      borderColor: colors.border,
-    },
-  ];
-  const controlButtonTextStyle = [
-    styles.controlButtonText,
-    controlTextStyle,
-    { color: colors.text },
-  ];
-
   return (
     <KeyboardAvoidingView
       style={[
@@ -250,6 +276,38 @@ export default function Home() {
         ]}>
         Welcome to LUCI! How can I help you today?
       </Text>
+        <View style={styles.topActions}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push("/generator")}
+            style={[
+              styles.topActionButton,
+              {
+                backgroundColor: highContrast ? colors.surface : "#DDEBFF",
+                borderColor: colors.border,
+                borderWidth: highContrast ? 1 : 0,
+              },
+            ]}>
+            <Text style={[controlTextStyle, styles.topActionText, { color: colors.text }]}>
+              Update Profile
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onSignOut}
+            style={[
+              styles.topActionButton,
+              {
+                backgroundColor: highContrast ? colors.surface : "#DDEBFF",
+                borderColor: colors.border,
+                borderWidth: highContrast ? 1 : 0,
+              },
+            ]}>
+            <Text style={[controlTextStyle, styles.topActionText, { color: colors.text }]}>
+              Log out
+            </Text>
+          </Pressable>
+        </View>
 
       <View style={[styles.mainContent, isWideScreen && styles.mainContentWide]}>
         <View
@@ -257,89 +315,6 @@ export default function Home() {
             styles.leftColumn,
             isWideScreen && styles.leftColumnWide,
           ]}>
-          <View style={styles.accessibilitySettings}>
-            <Text
-              accessibilityRole="header"
-              style={[
-                controlTextStyle,
-                { color: colors.text, fontWeight: "600", textAlign: "center" },
-              ]}>
-              Accessibility settings
-            </Text>
-            <View style={styles.settingsRow}>
-              <Pressable
-                accessibilityRole="switch"
-                accessibilityLabel="Dyslexia-friendly font"
-                accessibilityState={{ checked: dyslexiaFriendly }}
-                onPress={() => setDyslexiaFriendly((enabled) => !enabled)}
-                style={dyslexiaFriendly ? activeControlButtonStyle : controlButtonStyle}>
-                <Text style={[
-                  controlButtonTextStyle,
-                  dyslexiaFriendly && { color: colors.accentText },
-                ]}>
-                  Dyslexia-friendly font {dyslexiaFriendly ? "On" : "Off"}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="switch"
-                accessibilityLabel="High contrast"
-                accessibilityState={{ checked: highContrast }}
-                onPress={() => setHighContrast((enabled) => !enabled)}
-                style={highContrast ? activeControlButtonStyle : controlButtonStyle}>
-                <Text style={[
-                  controlButtonTextStyle,
-                  highContrast && { color: colors.accentText },
-                ]}>High contrast {highContrast ? "On" : "Off"}</Text>
-              </Pressable>
-            </View>
-            <View style={styles.settingsRow}>
-              <Text
-                accessibilityRole="text"
-                style={[controlTextStyle, { color: colors.text }]}>
-                Text size {Math.round(fontScale * 100)}%
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Zoom out text"
-                accessibilityState={{ disabled: fontScale <= 0.9 }}
-                disabled={fontScale <= 0.9}
-                onPress={() => setFontScale((size) => Math.max(0.9, +(size - 0.1).toFixed(1)))}
-                style={controlButtonStyle}>
-                <Text style={controlButtonTextStyle}>A−</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Zoom in text"
-                accessibilityState={{ disabled: fontScale >= 1.5 }}
-                disabled={fontScale >= 1.5}
-                onPress={() => setFontScale((size) => Math.min(1.5, +(size + 0.1).toFixed(1)))}
-                style={controlButtonStyle}>
-                <Text style={controlButtonTextStyle}>A+</Text>
-              </Pressable>
-              <Text style={[controlTextStyle, { color: colors.text }]}>
-                Line spacing {lineSpacing.toFixed(1)}x
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Decrease line spacing"
-                accessibilityState={{ disabled: lineSpacing <= 1.2 }}
-                disabled={lineSpacing <= 1.2}
-                onPress={() => setLineSpacing((spacing) => Math.max(1.2, +(spacing - 0.2).toFixed(1)))}
-                style={controlButtonStyle}>
-                <Text style={controlButtonTextStyle}>−</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Increase line spacing"
-                accessibilityState={{ disabled: lineSpacing >= 2 }}
-                disabled={lineSpacing >= 2}
-                onPress={() => setLineSpacing((spacing) => Math.min(2, +(spacing + 0.2).toFixed(1)))}
-                style={controlButtonStyle}>
-                <Text style={controlButtonTextStyle}>+</Text>
-              </Pressable>
-            </View>
-          </View>
-
           <View style={styles.orbWrap}>
             <Orb
               state={thinking ? "thinking" : "idle"}
@@ -374,28 +349,6 @@ export default function Home() {
               styles.chatContent,
               isWideScreen && styles.chatContentWide,
             ]}>
-            {messages.length === 0 &&
-              suggestions.map((s) => (
-                <Pressable
-                  key={s}
-                  accessibilityRole="button"
-                  onPress={() => send(s)}
-                  style={[
-                    styles.chip,
-                    {
-                        backgroundColor: highContrast ? colors.surface : "#DDEBFF",
-                      borderColor: colors.border,
-                    },
-                  ]}>
-                  <Text
-                    style={[
-                      controlTextStyle,
-                      { color: colors.text },
-                    ]}>
-                    {s}
-                  </Text>
-                </Pressable>
-              ))}
             {messages.map((m, i) => (
               <View
                 key={i}
@@ -425,15 +378,58 @@ export default function Home() {
               </View>
             ))}
             {thinking && (
-              <Text
-                accessibilityLiveRegion="polite"
-                style={[
-                  controlTextStyle,
-                  { color: colors.secondaryText, textAlign: "center" },
-                ]}>
-                Thinking...
-              </Text>
+              <View style={styles.pendingRow}>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[
+                    controlTextStyle,
+                    { color: colors.secondaryText, textAlign: "center" },
+                  ]}>
+                  Thinking...
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={cancelRequest}
+                  style={[styles.cancelButton, { borderColor: colors.border }]}>
+                  <Text style={[controlTextStyle, { color: colors.text }]}>
+                    Cancel question
+                  </Text>
+                </Pressable>
+              </View>
             )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showFaq }}
+              onPress={() => setShowFaq((visible) => !visible)}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: highContrast ? colors.surface : "#DDEBFF",
+                  borderColor: colors.border,
+                },
+              ]}>
+              <Text style={[controlTextStyle, { color: colors.text, fontWeight: "600" }]}>
+                {showFaq ? "Hide frequently asked questions" : "See frequently asked questions"}
+              </Text>
+            </Pressable>
+            {showFaq &&
+              suggestions.map((suggestion) => (
+                <Pressable
+                  key={suggestion}
+                  accessibilityRole="button"
+                  onPress={() => void send(suggestion)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: highContrast ? colors.surface : "#DDEBFF",
+                      borderColor: colors.border,
+                    },
+                  ]}>
+                  <Text style={[controlTextStyle, { color: colors.text }]}>
+                    {suggestion}
+                  </Text>
+                </Pressable>
+              ))}
           </ScrollView>
 
           {(listening || voiceError.length > 0) && (
@@ -449,7 +445,9 @@ export default function Home() {
                   paddingHorizontal: 12,
                 },
               ]}>
-              {listening ? "Listening... Speak your question." : voiceError}
+              {listening
+                ? "Listening... Speak naturally, then tap Stop & send."
+                : voiceError}
             </Text>
           )}
           <View style={styles.inputRow}>
@@ -475,8 +473,13 @@ export default function Home() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Send message"
-              onPress={() => send(input)}
-              style={[styles.send, { backgroundColor: colors.accent }]}>
+              disabled={thinking || !input.trim()}
+              onPress={() => void send(input)}
+              style={[
+                styles.send,
+                { backgroundColor: colors.accent },
+                (thinking || !input.trim()) && styles.disabledButton,
+              ]}>
               <Text
                 style={[
                   controlTextStyle,
@@ -487,7 +490,7 @@ export default function Home() {
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={listening ? "Stop voice input" : "Use voice"}
+              accessibilityLabel={listening ? "Stop voice input and send" : "Use voice"}
               accessibilityState={{ disabled: thinking, checked: listening }}
               disabled={thinking}
               onPress={() => void toggleVoiceInput()}
@@ -505,7 +508,7 @@ export default function Home() {
                   controlTextStyle,
                   { color: colors.accentText, fontWeight: "600" },
                 ]}>
-                {listening ? "Stop" : "Use voice"}
+                {listening ? "Stop & send" : "Use voice"}
               </Text>
             </Pressable>
           </View>
@@ -520,16 +523,15 @@ const styles = StyleSheet.create({
   screenWide: { width: "100%", paddingHorizontal: 32 },
   greeting: { textAlign: "center", marginTop: 24, marginBottom: 12, paddingHorizontal: 12, paddingVertical: 12 },
   greetingWide: { marginTop: 28, marginBottom: 20 },
+  topActions: { flexDirection: "row", justifyContent: "center", gap: 8, marginBottom: 8 },
+  topActionButton: { minHeight: 40, justifyContent: "center", paddingHorizontal: 14, borderRadius: 16, backgroundColor: "#DDEBFF" },
+  topActionText: { color: "#3158D4", fontSize: 13, fontWeight: "600" },
   mainContent: { flex: 1, minHeight: 0 },
   mainContentWide: { flexDirection: "row", gap: 32 },
   leftColumn: { gap: 8 },
   leftColumnWide: { flex: 1, justifyContent: "space-between", paddingBottom: 20 },
   conversation: { flex: 1, minHeight: 0 },
   conversationWide: { flex: 1.15 },
-  accessibilitySettings: { gap: 12, paddingHorizontal: 4, paddingVertical: 8 },
-  settingsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "center" },
-  controlButton: { minHeight: 44, minWidth: 44, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  controlButtonText: { textAlign: "center" },
   orbWrap: { alignItems: "center", marginVertical: 8, gap: 12 },
   orb: { width: 190, height: 190, borderRadius: 95, backgroundColor: "#4066E0", shadowColor: "#8B93FF", shadowRadius: 30, shadowOpacity: 0.9, shadowOffset: { width: 0, height: 0 } },
   chat: { flex: 1 },
@@ -537,6 +539,8 @@ const styles = StyleSheet.create({
   chatContentWide: { alignItems: "flex-end", justifyContent: "center", flexGrow: 1, paddingHorizontal: 24 },
   chip: { padding: 12, borderRadius: 16, borderWidth: 1, alignSelf: "center", minHeight: 44, justifyContent: "center" },
   bubble: { padding: 12, borderRadius: 16, maxWidth: "85%" },
+  pendingRow: { alignItems: "center", gap: 8 },
+  cancelButton: { minHeight: 40, justifyContent: "center", borderWidth: 1, borderRadius: 14, paddingHorizontal: 14 },
   orbButton: { minHeight: 44, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, justifyContent: "center", alignItems: "center" },
   inputRow: { flexDirection: "row", paddingVertical: 12, gap: 8, alignItems: "stretch" },
   input: { flex: 1, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, minHeight: 44 },

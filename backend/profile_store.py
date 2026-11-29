@@ -1,7 +1,7 @@
 from threading import RLock
 from typing import Mapping, TypeAlias
 
-ProfileValue: TypeAlias = str | int | float | bool
+ProfileValue: TypeAlias = str | int | float | bool | list[str] | None
 UserProfile: TypeAlias = dict[str, ProfileValue]
 
 _profiles: dict[str, UserProfile] = {}
@@ -16,4 +16,9 @@ def save_profile(user_id: str, profile: Mapping[str, ProfileValue]) -> None:
 def get_profile(user_id: str) -> UserProfile | None:
     with _profiles_lock:
         profile = _profiles.get(user_id)
-        return dict(profile) if profile is not None else None
+        if profile is None:
+            return None
+        return {
+            key: value.copy() if isinstance(value, list) else value
+            for key, value in profile.items()
+        }

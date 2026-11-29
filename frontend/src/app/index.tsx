@@ -17,14 +17,45 @@ const API_BASE_URL = (
 ).replace(/\/+$/, "");
 const API_URL = `${API_BASE_URL}/chat`;
 
-type Msg = { role: "user" | "assistant"; text: string };
+type Msg = { id: string; role: "user" | "assistant"; text: string };
 type OrbState = "idle" | "thinking";
 
-async function askAgent(userId: string, text: string, signal: AbortSignal): Promise<string> {
+function parseHistory(data: unknown): Msg[] {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !("messages" in data) ||
+    !Array.isArray(data.messages)
+  ) {
+    throw new Error("Backend response did not contain chat history.");
+  }
+  return data.messages.map((message, index) => {
+    if (
+      typeof message !== "object" ||
+      message === null ||
+      !("role" in message) ||
+      (message.role !== "user" && message.role !== "assistant") ||
+      !("text" in message) ||
+      typeof message.text !== "string"
+    ) {
+      throw new Error("Backend returned an invalid chat history message.");
+    }
+    return {
+      id: `history-${index}`,
+      role: message.role,
+      text: message.text,
+    };
+  });
+}
+
+async function askAgent(token: string, text: string, signal: AbortSignal): Promise<string> {
   const res = await fetch(API_URL, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId, text }),
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ text }),
     signal,
   });
   if (!res.ok) {
@@ -79,25 +110,52 @@ function Orb({
 }
 
 export default function Home() {
-  const { email, signIn, signOut } = useAuth();
-  if (email === null) {
-    return <AuthScreen onAuthenticated={signIn} />;
+  const { email, token, signIn, signOut } = useAuth();
+  if (email === null || token === null) {
+    return (
+      <AuthScreen
+        onAuthenticated={(signedInEmail, accessToken) => {
+          signIn(signedInEmail, accessToken);
+          router.replace("/generator");
+        }}
+      />
+    );
   }
-  return <ChatScreen userId={email} onSignOut={signOut} />;
+  async function handleSignOut() {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        console.error(`Could not revoke the login session (HTTP ${response.status}).`);
+      }
+    } catch (error) {
+      console.error("Could not revoke the login session:", error);
+    } finally {
+      signOut();
+    }
+  }
+  return <ChatScreen userId={email} token={token} onSignOut={handleSignOut} />;
 }
 
 function ChatScreen({
   userId,
+  token,
   onSignOut,
 }: {
   userId: string;
+  token: string;
   onSignOut: () => void;
 }) {
   const { width } = useWindowDimensions();
   const isWideScreen = width >= 900;
   const [messages, setMessages] = useState<Msg[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
+  const [typingMessageId, setTypingMessageId] = useState<string | null>(null);
+  const [typingWordCount, setTypingWordCount] = useState(0);
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState("");
   const {
@@ -111,8 +169,56 @@ function ChatScreen({
   const colors = useAccessibilityColors();
   const [showFaq, setShowFaq] = useState(false);
   const activeRequest = useRef<AbortController | null>(null);
+  const chatScroll = useRef<ScrollView | null>(null);
   const finalVoiceTranscript = useRef("");
   const submitVoiceOnStop = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE_URL}/history`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (response) => {
+        const data: unknown = await response.json();
+        if (!response.ok) {
+          throw new Error(`Could not load chat history (HTTP ${response.status}).`);
+        }
+        return parseHistory(data);
+      })
+      .then((history) => {
+        if (active) setMessages(history);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        console.error("Could not load chat history:", error);
+        const detail = error instanceof Error ? error.message : "Unknown network error.";
+        setMessages([{
+          id: `history-error-${Date.now()}`,
+          role: "assistant",
+          text: `I couldn't load your saved chat history. (${detail})`,
+        }]);
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, userId]);
+
+  const typingMessage = messages.find((message) => message.id === typingMessageId);
+  const typingTokens = typingMessage?.text.match(/\S+\s*/g) ?? [];
+  useEffect(() => {
+    if (!typingMessageId) return;
+    if (typingWordCount >= typingTokens.length) {
+      const timer = setTimeout(() => setTypingMessageId(null), 45);
+      return () => clearTimeout(timer);
+    }
+    const timer = setTimeout(() => {
+      setTypingWordCount((count) => count + 1);
+    }, 45);
+    return () => clearTimeout(timer);
+  }, [typingMessageId, typingTokens.length, typingWordCount]);
 
   useSpeechRecognitionEvent("start", () => {
     setListening(true);
@@ -172,16 +278,19 @@ function ChatScreen({
 
   async function send(text: string) {
     const question = text.trim();
-    if (!question || activeRequest.current) return;
-    setMessages((m) => [...m, { role: "user", text: question }]);
+    if (!question || activeRequest.current || historyLoading || typingMessageId) return;
+    setMessages((m) => [...m, { id: `user-${Date.now()}`, role: "user", text: question }]);
     setShowFaq(false);
     setInput("");
     setThinking(true);
     const controller = new AbortController();
     activeRequest.current = controller;
     try {
-      const reply = await askAgent(userId, question, controller.signal);
-      setMessages((m) => [...m, { role: "assistant", text: reply }]);
+      const reply = await askAgent(token, question, controller.signal);
+      const id = `assistant-${Date.now()}`;
+      setTypingWordCount(0);
+      setTypingMessageId(id);
+      setMessages((m) => [...m, { id, role: "assistant", text: reply }]);
     } catch (e) {
       if (e instanceof Error && e.name === "AbortError") return;
       console.error("Chat request failed:", e);
@@ -189,6 +298,7 @@ function ChatScreen({
       setMessages((m) => [
         ...m,
         {
+          id: `error-${Date.now()}`,
           role: "assistant",
           text: `I couldn't get a response from the backend at ${API_BASE_URL}. Check that the backend and Ollama are running. (${detail})`,
         },
@@ -206,7 +316,10 @@ function ChatScreen({
     activeRequest.current.abort();
     activeRequest.current = null;
     setThinking(false);
-    setMessages((current) => [...current, { role: "assistant", text: "Request cancelled." }]);
+    setMessages((current) => [
+      ...current,
+      { id: `cancelled-${Date.now()}`, role: "assistant", text: "Request cancelled." },
+    ]);
   }
 
   async function toggleVoiceInput() {
@@ -308,6 +421,9 @@ function ChatScreen({
             </Text>
           </Pressable>
         </View>
+        <Text style={[controlTextStyle, { color: colors.secondaryText, textAlign: "center" }]}>
+          Your chat history is saved to your account and will be here when you return.
+        </Text>
 
       <View style={[styles.mainContent, isWideScreen && styles.mainContentWide]}>
         <View
@@ -343,15 +459,24 @@ function ChatScreen({
 
         <View style={[styles.conversation, isWideScreen && styles.conversationWide]}>
           <ScrollView
+            ref={chatScroll}
             accessibilityLabel="Chat messages and suggested questions"
+            onContentSizeChange={() => chatScroll.current?.scrollToEnd({ animated: false })}
             style={styles.chat}
             contentContainerStyle={[
               styles.chatContent,
               isWideScreen && styles.chatContentWide,
             ]}>
+            {historyLoading && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[controlTextStyle, { color: colors.secondaryText, textAlign: "center" }]}>
+                Loading your saved history...
+              </Text>
+            )}
             {messages.map((m, i) => (
               <View
-                key={i}
+                key={m.id}
                 style={[
                   styles.bubble,
                   m.role === "user"
@@ -373,7 +498,9 @@ function ChatScreen({
                       color: m.role === "user" ? colors.accentText : colors.surfaceText,
                     },
                   ]}>
-                  {m.text}
+                  {m.id === typingMessageId
+                    ? typingTokens.slice(0, typingWordCount).join("")
+                    : m.text}
                 </Text>
               </View>
             ))}
@@ -473,12 +600,12 @@ function ChatScreen({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Send message"
-              disabled={thinking || !input.trim()}
+              disabled={thinking || historyLoading || typingMessageId !== null || !input.trim()}
               onPress={() => void send(input)}
               style={[
                 styles.send,
                 { backgroundColor: colors.accent },
-                (thinking || !input.trim()) && styles.disabledButton,
+                (thinking || historyLoading || typingMessageId !== null || !input.trim()) && styles.disabledButton,
               ]}>
               <Text
                 style={[

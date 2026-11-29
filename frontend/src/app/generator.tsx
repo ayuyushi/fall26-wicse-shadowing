@@ -17,6 +17,7 @@ const API_BASE_URL = (
 
 type NumericFieldKey =
   | "account_age_months"
+  | "credit_history_months"
   | "credit_limit"
   | "current_balance"
   | "on_time_payments"
@@ -37,7 +38,17 @@ type ProfileForm = Record<NumericFieldKey, string> & {
   country: string;
   account_status: string;
   autopay_on: boolean;
+  credit_account_types: CreditAccountType[];
+  subscription_details: string;
 };
+
+type CreditAccountType =
+  | "credit_card"
+  | "student_loan"
+  | "auto_loan"
+  | "mortgage"
+  | "personal_loan"
+  | "other_credit";
 
 type NumericField = {
   key: NumericFieldKey;
@@ -88,8 +99,18 @@ const COUNTRY_OPTIONS: DropdownOption[] = [
   { label: "United Kingdom", value: "UK" },
 ];
 
+const CREDIT_ACCOUNT_TYPES: { label: string; value: CreditAccountType }[] = [
+  { label: "Credit card", value: "credit_card" },
+  { label: "Student loan", value: "student_loan" },
+  { label: "Auto loan", value: "auto_loan" },
+  { label: "Mortgage", value: "mortgage" },
+  { label: "Personal loan", value: "personal_loan" },
+  { label: "Other credit account", value: "other_credit" },
+];
+
 const INITIAL_FORM: Omit<ProfileForm, "user_name"> = {
   account_age_months: "24",
+  credit_history_months: "36",
   credit_limit: "3000",
   current_balance: "750",
   on_time_payments: "24",
@@ -107,6 +128,8 @@ const INITIAL_FORM: Omit<ProfileForm, "user_name"> = {
   account_status: "good",
   autopay_on: true,
   subscriptions_monthly: "25",
+  subscription_details: "",
+  credit_account_types: ["credit_card", "student_loan"],
 };
 
 const NUMERIC_FIELDS: NumericField[] = [
@@ -215,6 +238,13 @@ const NUMERIC_FIELDS: NumericField[] = [
     keyboardType: "decimal-pad",
     integer: false,
   },
+  {
+    key: "credit_history_months",
+    label: "Oldest credit account age (months)",
+    description: "How many months ago was your first credit account opened?",
+    keyboardType: "numeric",
+    integer: true,
+  },
 ];
 
 function isPreviewRow(value: unknown): value is PreviewRow {
@@ -249,7 +279,7 @@ function getValidationMessage(data: unknown): string {
         ? item.loc[item.loc.length - 1]
         : "";
     const label = field
-      ? field.replace(/_/g, " ").replace(/^\w/, (letter) => letter.toUpperCase())
+      ? field.replace(/_/g, " ").replace(/^\w/, (letter: string) => letter.toUpperCase())
       : "";
     return [label, message].filter(Boolean).join(": ");
   });
@@ -345,14 +375,14 @@ function DropdownField({
 }
 
 export default function DataGenerator() {
-  const { email, signIn } = useAuth();
-  if (email === null) {
+  const { email, token, signIn } = useAuth();
+  if (email === null || token === null) {
     return <AuthScreen onAuthenticated={signIn} />;
   }
-  return <ProfileEditor email={email} />;
+  return <ProfileEditor email={email} token={token} />;
 }
 
-function ProfileEditor({ email }: { email: string }) {
+function ProfileEditor({ email, token }: { email: string; token: string }) {
   const { highContrast } = useAccessibility();
   const colors = useAccessibilityColors();
   const [form, setForm] = useState<ProfileForm>(() => ({
@@ -391,7 +421,7 @@ function ProfileEditor({ email }: { email: string }) {
     setError("");
     setPreview([]);
 
-    let profile: Record<string, number | string | boolean>;
+    let profile: Record<string, number | string | boolean | string[]>;
     try {
       const country = form.country.trim();
       const accountStatus = form.account_status.trim();
@@ -403,9 +433,10 @@ function ProfileEditor({ email }: { email: string }) {
       }
 
       profile = {
-        user_id: email,
         user_name: userName,
         account_age_months: parseNumber("account_age_months"),
+        credit_history_months: parseNumber("credit_history_months"),
+        credit_account_types: form.credit_account_types,
         credit_limit: parseNumber("credit_limit"),
         current_balance: parseNumber("current_balance"),
         on_time_payments: parseNumber("on_time_payments"),
@@ -425,6 +456,7 @@ function ProfileEditor({ email }: { email: string }) {
         subscriptions_monthly: form.subscriptions_monthly.trim()
           ? parseNumber("subscriptions_monthly")
           : 0,
+        subscription_details: form.subscription_details.trim(),
       };
     } catch (validationError) {
       setToast(
@@ -441,7 +473,10 @@ function ProfileEditor({ email }: { email: string }) {
     try {
       const response = await fetch(`${API_BASE_URL}/generate-data`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify(profile),
       });
       const data: unknown = await response.json();
@@ -504,7 +539,7 @@ function ProfileEditor({ email }: { email: string }) {
           Enter your credit account and personal details to edit your profile.
         </AccessibleText>
         <AccessibleText style={[styles.headerHint, { color: colors.secondaryText }]}>
-          Example values are prefilled but can be changed. All fields are required except for monthly subscriptions, which can be left blank if not applicable.
+          Example values are prefilled but can be changed. Subscription details and monthly subscription costs are optional. Select the credit account types that apply.
         </AccessibleText>
       </View>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -537,6 +572,76 @@ function ProfileEditor({ email }: { email: string }) {
             />
           </View>
         ))}
+
+        <AccessibleText
+          accessibilityRole="header"
+          style={[styles.sectionTitle, { color: colors.text }]}>
+          Credit history and mix
+        </AccessibleText>
+        <View style={styles.fieldGroup}>
+          <AccessibleText style={[styles.fieldLabel, { color: colors.text }]}>
+            Oldest credit account age (months)
+          </AccessibleText>
+          <AccessibleText style={[styles.fieldDescription, { color: colors.secondaryText }]}>
+            How many months ago was your first credit account opened? This may differ from the age of the account above.
+          </AccessibleText>
+          <AccessibleTextInput
+            accessibilityLabel="Oldest credit account age in months"
+            keyboardType="numeric"
+            onChangeText={(value) => updateField("credit_history_months", value)}
+            style={[
+              styles.input,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                color: colors.text,
+              },
+            ]}
+            value={form.credit_history_months}
+          />
+        </View>
+        <View style={styles.fieldGroup}>
+          <AccessibleText style={[styles.fieldLabel, { color: colors.text }]}>
+            Credit account types
+          </AccessibleText>
+          <AccessibleText style={[styles.fieldDescription, { color: colors.secondaryText }]}>
+            Select all types that apply so LUCI can describe your credit mix.
+          </AccessibleText>
+          {CREDIT_ACCOUNT_TYPES.map((option) => {
+            const checked = form.credit_account_types.includes(option.value);
+            return (
+              <Pressable
+                key={option.value}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked }}
+                onPress={() =>
+                  setForm((current) => ({
+                    ...current,
+                    credit_account_types: checked
+                      ? current.credit_account_types.filter(
+                          (value) => value !== option.value,
+                        )
+                      : [...current.credit_account_types, option.value],
+                  }))
+                }
+                style={[
+                  styles.accountTypeOption,
+                  {
+                    backgroundColor: checked ? colors.accent : colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <AccessibleText
+                  style={{
+                    color: checked ? colors.accentText : colors.text,
+                    fontWeight: checked ? "700" : "500",
+                  }}>
+                  {checked ? "[Selected] " : ""}{option.label}
+                </AccessibleText>
+              </Pressable>
+            );
+          })}
+        </View>
 
         <AccessibleText
           accessibilityRole="header"
@@ -659,6 +764,33 @@ function ProfileEditor({ email }: { email: string }) {
             value={form.subscriptions_monthly}
           />
         </View>
+        <View style={styles.fieldGroup}>
+          <AccessibleText style={[styles.fieldLabel, { color: colors.text }]}>
+            Subscription details (optional)
+          </AccessibleText>
+          <AccessibleText style={[styles.fieldDescription, { color: colors.secondaryText }]}>
+            List each service and its monthly cost, for example: Video service $12.99; Music service $10.99.
+          </AccessibleText>
+          <AccessibleTextInput
+            accessibilityLabel="Subscription details and monthly costs"
+            multiline
+            onChangeText={(value) =>
+              setForm((current) => ({ ...current, subscription_details: value }))
+            }
+            placeholder="Video service $12.99; Music service $10.99"
+            placeholderTextColor={colors.secondaryText}
+            style={[
+              styles.input,
+              styles.multilineInput,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                color: colors.text,
+              },
+            ]}
+            value={form.subscription_details}
+          />
+        </View>
 
         {error ? (
           <AccessibleText accessibilityLiveRegion="polite" style={[styles.error, { color: colors.error }]}>
@@ -751,6 +883,14 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     color: "#22277A",
     fontSize: 15,
+  },
+  multilineInput: { minHeight: 88, paddingTop: 12, textAlignVertical: "top" },
+  accountTypeOption: {
+    minHeight: 42,
+    justifyContent: "center",
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
   },
   dropdownButton: { justifyContent: "center" },
   dropdownOptions: { borderWidth: 1, borderRadius: 12, overflow: "hidden" },

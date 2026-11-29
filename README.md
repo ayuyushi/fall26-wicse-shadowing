@@ -22,6 +22,13 @@ $env:EXPO_PUBLIC_API_URL = "http://localhost:8000"
 npx expo start
 ```
 
+Create an account or log in with an email and password. Accounts, hashed
+passwords, login sessions, and per-account chat history are stored in
+`backend/luci.sqlite3` (override its path with `LUCI_DATABASE_PATH`). The
+backend issues expiring bearer tokens; profile and chat requests require the
+signed-in user's token. Chat messages are saved automatically and restored
+after the user signs in again. Chat responses reveal word by word in the app.
+
 The frontend sends chat requests to the backend's `/chat` endpoint, which
 invokes the Ollama agent. For a physical phone, set `EXPO_PUBLIC_API_URL` to
 the computer's LAN address (for example, `http://192.168.1.20:8000`) before
@@ -50,16 +57,20 @@ depends on browser support and microphone permission.
 
 ## Prototype additions
 
-- The LUCI screen is behind a sign-up/log-in UI gate. Authentication is
-  prototype-only: credentials are validated in the app but are not stored or
-  checked by a server.
+- Sign-up and login use server-verified email/password credentials. Passwords
+  are stored as salted PBKDF2 hashes, and the backend issues expiring sessions.
+- Chat exchanges are automatically stored per account in SQLite and restored
+  when the account signs in again.
 - The gear icon opens shared accessibility controls on every screen, including
   high contrast, dyslexia-friendly text, text size, line spacing, and pausing
   the chatbot orb animation.
 - **Data generator** provides individual inputs for one synthetic account
   profile. Each field includes an explanation, and the entered values are sent
   to `POST /generate-data` for a scored preview and to update the profile used
-  by chat. The profile name defaults to the signed-in email and can be edited.
+  by chat. The profile also records the oldest credit-account age, applicable
+  account types, monthly subscription total, and optional itemized subscription
+  details so LUCI can answer those questions from user-provided data. The
+  profile name defaults to the signed-in email and can be edited.
   Profiles are held in backend process memory, so they are lost when the
   backend restarts; this prototype does not persist financial profile data.
   The email is used as a temporary profile key, not as secure authentication.

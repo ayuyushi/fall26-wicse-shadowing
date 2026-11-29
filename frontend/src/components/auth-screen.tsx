@@ -10,29 +10,63 @@ import {
 import { AccessibleText, AccessibleTextInput } from "@/components/accessible-text";
 import { useAccessibility, useAccessibilityColors } from "@/components/accessibility-context";
 
+const API_BASE_URL = (
+  process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000"
+).replace(/\/+$/, "");
+
 export function AuthScreen({
   onAuthenticated,
 }: {
-  onAuthenticated: (email: string) => void;
+  onAuthenticated: (email: string, token: string) => void;
 }) {
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const { highContrast } = useAccessibility();
   const colors = useAccessibilityColors();
 
-  function submit() {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError("Enter a valid email address.");
-      return;
-    }
-    if (password.length < 6) {
-      setError("Use a password with at least 6 characters.");
-      return;
-    }
+  async function submit() {
     setError("");
-    onAuthenticated(email.trim());
+    setBusy(true);
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/auth/${isSignUp ? "signup" : "login"}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: email.trim(), password }),
+        },
+      );
+      const data: unknown = await response.json();
+      if (!response.ok) {
+        const detail =
+          typeof data === "object" && data !== null && "detail" in data
+            ? String(data.detail)
+            : `Authentication failed (HTTP ${response.status}).`;
+        throw new Error(detail);
+      }
+      if (
+        typeof data !== "object" ||
+        data === null ||
+        !("email" in data) ||
+        typeof data.email !== "string" ||
+        !("access_token" in data) ||
+        typeof data.access_token !== "string"
+      ) {
+        throw new Error("The server returned an invalid sign-in response.");
+      }
+      onAuthenticated(data.email, data.access_token);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not connect to the authentication server.",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -83,7 +117,7 @@ export function AuthScreen({
             autoComplete={isSignUp ? "new-password" : "current-password"}
             onChangeText={setPassword}
             onSubmitEditing={submit}
-            placeholder="At least 6 characters"
+            placeholder={isSignUp ? "At least 8 characters" : "Your password"}
             placeholderTextColor={colors.secondaryText}
             secureTextEntry
             style={[
@@ -103,15 +137,22 @@ export function AuthScreen({
           ) : null}
           <Pressable
             accessibilityRole="button"
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
             onPress={submit}
-            style={[styles.primaryButton, { backgroundColor: colors.accent }]}>
+            style={[
+              styles.primaryButton,
+              { backgroundColor: colors.accent },
+              busy && styles.disabledButton,
+            ]}>
             <AccessibleText style={[styles.primaryButtonText, { color: colors.accentText }]}>
-              {isSignUp ? "Sign up" : "Log in"}
+              {busy ? "Please wait..." : isSignUp ? "Sign up" : "Log in"}
             </AccessibleText>
           </Pressable>
 
           <Pressable
             accessibilityRole="button"
+            disabled={busy}
             onPress={() => {
               setIsSignUp((value) => !value);
               setError("");
@@ -122,7 +163,7 @@ export function AuthScreen({
             </AccessibleText>
           </Pressable>
           <AccessibleText style={[styles.demoNote, { color: colors.secondaryText }]}>
-            NOTE: This is a prototype sign-in only. Credentials are not saved or verified. Database will be integrated in the future.
+            Create an account with a valid email and a password of at least 8 characters.
           </AccessibleText>
         </View>
       </ScrollView>
@@ -170,4 +211,5 @@ const styles = StyleSheet.create({
   switchText: { fontWeight: "600", textAlign: "center" },
   error: { fontSize: 14 },
   demoNote: { fontSize: 12, textAlign: "center", lineHeight: 18 },
+  disabledButton: { opacity: 0.6 },
 });

@@ -17,7 +17,12 @@ const API_BASE_URL = (
 ).replace(/\/+$/, "");
 const API_URL = `${API_BASE_URL}/chat`;
 
-type Msg = { id: string; role: "user" | "assistant"; text: string };
+type Msg = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  createdAt: string;
+};
 type OrbState = "idle" | "thinking";
 
 function parseHistory(data: unknown): Msg[] {
@@ -36,7 +41,10 @@ function parseHistory(data: unknown): Msg[] {
       !("role" in message) ||
       (message.role !== "user" && message.role !== "assistant") ||
       !("text" in message) ||
-      typeof message.text !== "string"
+      typeof message.text !== "string" ||
+      !("created_at" in message) ||
+      typeof message.created_at !== "string" ||
+      !Number.isFinite(Date.parse(message.created_at))
     ) {
       throw new Error("Backend returned an invalid chat history message.");
     }
@@ -44,6 +52,7 @@ function parseHistory(data: unknown): Msg[] {
       id: `history-${index}`,
       role: message.role,
       text: message.text,
+      createdAt: message.created_at,
     };
   });
 }
@@ -168,6 +177,7 @@ function ChatScreen({
   } = useAccessibility();
   const colors = useAccessibilityColors();
   const [showFaq, setShowFaq] = useState(false);
+  const [showChatHistory, setShowChatHistory] = useState(true);
   const activeRequest = useRef<AbortController | null>(null);
   const chatScroll = useRef<ScrollView | null>(null);
   const finalVoiceTranscript = useRef("");
@@ -196,6 +206,7 @@ function ChatScreen({
           id: `history-error-${Date.now()}`,
           role: "assistant",
           text: `I couldn't load your saved chat history. (${detail})`,
+          createdAt: new Date().toISOString(),
         }]);
       })
       .finally(() => {
@@ -279,7 +290,15 @@ function ChatScreen({
   async function send(text: string) {
     const question = text.trim();
     if (!question || activeRequest.current || historyLoading || typingMessageId) return;
-    setMessages((m) => [...m, { id: `user-${Date.now()}`, role: "user", text: question }]);
+    setMessages((m) => [
+      ...m,
+      {
+        id: `user-${Date.now()}`,
+        role: "user",
+        text: question,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
     setShowFaq(false);
     setInput("");
     setThinking(true);
@@ -290,7 +309,10 @@ function ChatScreen({
       const id = `assistant-${Date.now()}`;
       setTypingWordCount(0);
       setTypingMessageId(id);
-      setMessages((m) => [...m, { id, role: "assistant", text: reply }]);
+      setMessages((m) => [
+        ...m,
+        { id, role: "assistant", text: reply, createdAt: new Date().toISOString() },
+      ]);
     } catch (e) {
       if (e instanceof Error && e.name === "AbortError") return;
       console.error("Chat request failed:", e);
@@ -301,6 +323,7 @@ function ChatScreen({
           id: `error-${Date.now()}`,
           role: "assistant",
           text: `I couldn't get a response from the backend at ${API_BASE_URL}. Check that the backend and Ollama are running. (${detail})`,
+          createdAt: new Date().toISOString(),
         },
       ]);
     } finally {
@@ -318,7 +341,12 @@ function ChatScreen({
     setThinking(false);
     setMessages((current) => [
       ...current,
-      { id: `cancelled-${Date.now()}`, role: "assistant", text: "Request cancelled." },
+      {
+        id: `cancelled-${Date.now()}`,
+        role: "assistant",
+        text: "Request cancelled.",
+        createdAt: new Date().toISOString(),
+      },
     ]);
   }
 
@@ -458,6 +486,21 @@ function ChatScreen({
         </View>
 
         <View style={[styles.conversation, isWideScreen && styles.conversationWide]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showChatHistory }}
+            onPress={() => setShowChatHistory((visible) => !visible)}
+            style={[
+              styles.historyToggle,
+              {
+                backgroundColor: highContrast ? colors.surface : "#DDEBFF",
+                borderColor: colors.border,
+              },
+            ]}>
+            <Text style={[controlTextStyle, { color: colors.text, fontWeight: "600" }]}>
+              {showChatHistory ? "Hide chat history" : "Show chat history"}
+            </Text>
+          </Pressable>
           <ScrollView
             ref={chatScroll}
             accessibilityLabel="Chat messages and suggested questions"
@@ -474,7 +517,7 @@ function ChatScreen({
                 Loading your saved history...
               </Text>
             )}
-            {messages.map((m, i) => (
+            {showChatHistory && messages.map((m) => (
               <View
                 key={m.id}
                 style={[
@@ -501,6 +544,18 @@ function ChatScreen({
                   {m.id === typingMessageId
                     ? typingTokens.slice(0, typingWordCount).join("")
                     : m.text}
+                </Text>
+                <Text
+                  style={[
+                    controlTextStyle,
+                    styles.messageTimestamp,
+                    {
+                      color: m.role === "user"
+                        ? colors.accentText
+                        : colors.secondaryText,
+                    },
+                  ]}>
+                  {new Date(m.createdAt).toLocaleString()}
                 </Text>
               </View>
             ))}
@@ -664,8 +719,10 @@ const styles = StyleSheet.create({
   chat: { flex: 1 },
   chatContent: { gap: 8, padding: 12 },
   chatContentWide: { alignItems: "flex-end", justifyContent: "center", flexGrow: 1, paddingHorizontal: 24 },
+  historyToggle: { alignSelf: "center", minHeight: 40, justifyContent: "center", paddingHorizontal: 14, borderRadius: 16, borderWidth: 1 },
   chip: { padding: 12, borderRadius: 16, borderWidth: 1, alignSelf: "center", minHeight: 44, justifyContent: "center" },
-  bubble: { padding: 12, borderRadius: 16, maxWidth: "85%" },
+  bubble: { padding: 12, borderRadius: 16, maxWidth: "85%", gap: 4 },
+  messageTimestamp: { fontSize: 11, lineHeight: 14, textAlign: "right" },
   pendingRow: { alignItems: "center", gap: 8 },
   cancelButton: { minHeight: 40, justifyContent: "center", borderWidth: 1, borderRadius: 14, paddingHorizontal: 14 },
   orbButton: { minHeight: 44, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, justifyContent: "center", alignItems: "center" },

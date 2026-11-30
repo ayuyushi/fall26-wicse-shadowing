@@ -14,12 +14,20 @@ cd backend
 uvicorn api:app --host 0.0.0.0 --port 8000
 ```
 
+To shut down the backend, run the following commands:
+``` /Netstat -ano | findstr :8000
+ taskkill /PID {the specific PID} /F 
+ ```
+
 In another terminal, start the frontend:
 
 ```powershell
 cd frontend
 $env:EXPO_PUBLIC_API_URL = "http://localhost:8000"
 npx expo start
+```
+To shut down the frontend, run the following commands:
+``` Ctrl + C 
 ```
 
 Create an account or log in with an email and password. Accounts, hashed

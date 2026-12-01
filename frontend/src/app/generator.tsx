@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, type Href } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   Pressable,
@@ -295,8 +295,13 @@ function DropdownField({
   onChange: (value: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [search, setSearch] = useState("");
   const colors = useAccessibilityColors();
   const selectedOption = options.find((option) => option.value === value);
+  const searchable = options.length > 10;
+  const visibleOptions = options.filter((option) =>
+    option.label.toLowerCase().includes(search.trim().toLowerCase()),
+  );
 
   return (
     <View style={styles.fieldGroup}>
@@ -323,14 +328,29 @@ function DropdownField({
           {selectedOption?.label ?? "Choose an option"}  ▾
         </AccessibleText>
       </Pressable>
+      {expanded && searchable ? (
+        <AccessibleTextInput
+          accessibilityLabel={`Search ${label}`}
+          onChangeText={setSearch}
+          placeholder="Type to search"
+          placeholderTextColor={colors.secondaryText}
+          style={[
+            styles.input,
+            { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text },
+          ]}
+          value={search}
+        />
+      ) : null}
       {expanded ? (
-        <View
+        <ScrollView
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
           accessibilityRole="radiogroup"
           style={[
             styles.dropdownOptions,
             { backgroundColor: colors.surface, borderColor: colors.border },
           ]}>
-          {options.map((option) => {
+          {visibleOptions.map((option) => {
             const selected = option.value === value;
             return (
               <Pressable
@@ -340,6 +360,7 @@ function DropdownField({
                 onPress={() => {
                   onChange(option.value);
                   setExpanded(false);
+                  setSearch("");
                 }}
                 style={[
                   styles.dropdownOption,
@@ -363,7 +384,7 @@ function DropdownField({
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
       ) : null}
     </View>
   );
@@ -622,67 +643,31 @@ function ProfileEditor({
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={isAdminEditing ? "Save profile changes" : "Update profile"}
-        accessibilityState={{
-          disabled: busy || profileLoading || profileLoadFailed,
-        }}
-        disabled={busy || profileLoading || profileLoadFailed}
-        onPress={() => void generate()}
-        style={[
-          styles.generateQuickAction,
-          {
-            top: insets.top + 10,
-            backgroundColor: highContrast ? colors.accent : colors.surface,
-            borderColor: colors.border,
-          },
-          (busy || profileLoading || profileLoadFailed) && styles.disabled,
-        ]}>
-        <AccessibleText
-          style={[
-            styles.generateQuickActionText,
-            { color: highContrast ? colors.accentText : colors.text },
-          ]}>
-          {profileLoading
-            ? "Loading profile..."
-            : busy
-              ? "Updating..."
-              : profileLoadFailed
-                ? "Profile unavailable"
-                : isAdminEditing
-                  ? "Save profile"
-                  : "Update Profile"}
-        </AccessibleText>
-      </Pressable>
-      <View style={styles.header}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
-              router.replace("/");
-            }
-          }}
-          style={styles.backButton}>
-          <AccessibleText style={[styles.backText, { color: colors.accent }]}>
-            {isAdminEditing ? "Back to user list" : "Back to chatbot"}
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <View style={styles.content}>
+        <View style={[styles.header, isAdminEditing && { paddingTop: insets.top + 60 }]}>
+          {isAdminEditing ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.replace("/admin/users")}
+              style={styles.backButton}>
+              <AccessibleText style={[styles.backText, { color: colors.accent }]}>
+                Back to user list
+              </AccessibleText>
+            </Pressable>
+          ) : null}
+          <AccessibleText
+            accessibilityRole="header"
+            style={[styles.title, { color: colors.text }]}>
+            {isAdminEditing ? `Edit ${email}'s account` : "Update Account"}
           </AccessibleText>
-        </Pressable>
-        <AccessibleText
-          accessibilityRole="header"
-          style={[styles.title, { color: colors.text }]}>
-          {isAdminEditing ? `Edit ${email}'s profile` : "Update Profile"}
-        </AccessibleText>
-        <AccessibleText style={[styles.subtitle, { color: colors.secondaryText }]}>
-          Enter your credit account and personal details to edit your profile.
-        </AccessibleText>
-        <AccessibleText style={[styles.headerHint, { color: colors.secondaryText }]}>
-          Example values are prefilled but can be changed. Subscription details and monthly subscription costs are optional. Select the credit account types that apply.
-        </AccessibleText>
-      </View>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <AccessibleText style={[styles.subtitle, { color: colors.secondaryText }]}>
+            Enter credit account and personal details, then save at the bottom of the page.
+          </AccessibleText>
+          <AccessibleText style={[styles.headerHint, { color: colors.secondaryText }]}>
+            Example values are prefilled but can be changed. Subscription details and monthly subscription costs are optional. Select the credit account types that apply.
+          </AccessibleText>
+        </View>
         {profileLoading ? (
           <AccessibleText style={[styles.headerHint, { color: colors.secondaryText }]}>
             Loading saved profile...
@@ -960,7 +945,7 @@ function ProfileEditor({
             <AccessibleText
               accessibilityRole="header"
               style={[styles.resultTitle, { color: colors.text }]}>
-              Edited user profile.
+              Account updated.
             </AccessibleText>
             {preview.map((row) => (
               <View key={row.user_id} style={styles.previewRow}>
@@ -974,6 +959,37 @@ function ProfileEditor({
             ))}
           </View>
         ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: busy || profileLoading || profileLoadFailed }}
+          disabled={busy || profileLoading || profileLoadFailed}
+          onPress={() => void generate()}
+          style={[
+            styles.saveButton,
+            { backgroundColor: colors.accent },
+            (busy || profileLoading || profileLoadFailed) && styles.disabled,
+          ]}>
+          <AccessibleText style={[styles.saveButtonText, { color: colors.accentText }]}>
+            {profileLoading
+              ? "Loading account..."
+              : busy
+                ? "Saving..."
+                : profileLoadFailed
+                  ? "Account unavailable"
+                  : "Save changes"}
+          </AccessibleText>
+        </Pressable>
+        {preview.length > 0 && !isAdminEditing ? (
+          <Pressable
+            accessibilityRole="link"
+            onPress={() => router.replace("/score" as Href)}
+            style={styles.backButton}>
+            <AccessibleText style={[styles.backText, { color: colors.accent }]}>
+              View my credit score →
+            </AccessibleText>
+          </Pressable>
+        ) : null}
+        </View>
       </ScrollView>
       {toast ? (
         <View
@@ -998,25 +1014,17 @@ function ProfileEditor({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#F5F9FF" },
-  header: { gap: 8, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
+  screen: { flex: 1 },
+  scroll: { alignItems: "center", padding: 20, paddingBottom: 40 },
+  header: { gap: 8, paddingBottom: 8 },
   backButton: { alignSelf: "flex-start", minHeight: 40, justifyContent: "center" },
-  generateQuickAction: {
-    position: "absolute",
-    right: 68,
-    zIndex: 999,
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: 12,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  generateQuickActionText: { fontSize: 13, fontWeight: "600" },
+  saveButton: { minHeight: 52, alignItems: "center", justifyContent: "center", borderRadius: 26 },
+  saveButtonText: { fontSize: 16, fontWeight: "700" },
   backText: { color: "#3158D4", fontSize: 14, fontWeight: "600" },
   title: { color: "#22277A", fontSize: 25, fontWeight: "700" },
   subtitle: { color: "#59627A", fontSize: 14, lineHeight: 20 },
   headerHint: { color: "#59627A", fontSize: 13, lineHeight: 19 },
-  content: { gap: 14, padding: 20, paddingTop: 8, paddingBottom: 32 },
+  content: { width: "100%", maxWidth: 820, gap: 14 },
   sectionTitle: { color: "#22277A", fontSize: 18, fontWeight: "700", marginTop: 8 },
   fieldGroup: { gap: 5 },
   fieldLabel: { color: "#22277A", fontSize: 15, fontWeight: "600" },
@@ -1040,7 +1048,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   dropdownButton: { justifyContent: "center" },
-  dropdownOptions: { borderWidth: 1, borderRadius: 12, overflow: "hidden" },
+  dropdownOptions: { maxHeight: 280, borderWidth: 1, borderRadius: 12 },
   dropdownOption: {
     minHeight: 44,
     gap: 3,

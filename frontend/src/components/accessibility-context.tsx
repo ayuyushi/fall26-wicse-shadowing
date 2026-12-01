@@ -67,8 +67,12 @@ export function useAccessibilityColors() {
         secondaryText: "#FFFFFF",
         accent: "#FFFF00",
         accentText: "#000000",
+        accentStrong: "#FFFF00",
+        soft: "#1A1A1A",
         border: "#FFFFFF",
         orb: "#FFFF00",
+        orbLight: "#FFFF99",
+        orbGlow: "#333300",
         error: "#FF8A8A",
       }
     : {
@@ -76,11 +80,15 @@ export function useAccessibilityColors() {
         surface: "#FFFFFF",
         surfaceText: "#22277A",
         text: "#22277A",
-        secondaryText: "#59627A",
+        secondaryText: "#4F577A",
         accent: "#4066E0",
         accentText: "#FFFFFF",
-        border: "#CBD6EA",
-        orb: "#4066E0",
+        accentStrong: "#663399",
+        soft: "#DDEEFF",
+        border: "#C5D3FA",
+        orb: "#8894FF",
+        orbLight: "#B9BFFF",
+        orbGlow: "#ADCCFF",
         error: "#B00020",
       };
 }

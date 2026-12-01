@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   Animated, Easing, KeyboardAvoidingView, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
@@ -12,7 +12,6 @@ import {
 } from "expo-audio";
 import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AuthScreen } from "@/components/auth-screen";
 import { useAuth } from "@/components/auth-context";
 import { useAccessibility, useAccessibilityColors } from "@/components/accessibility-context";
@@ -152,15 +151,8 @@ async function transcribeAudio(token: string, uri: string): Promise<string> {
   return data.text.trim();
 }
 
-function Orb({
-  state,
-  paused,
-  color,
-}: {
-  state: OrbState;
-  paused: boolean;
-  color: string;
-}) {
+function Orb({ state, paused, size }: { state: OrbState; paused: boolean; size: number }) {
+  const colors = useAccessibilityColors();
   const [scale] = useState(() => new Animated.Value(1));
   useEffect(() => {
     if (paused) {
@@ -183,7 +175,20 @@ function Orb({
   return (
     <Animated.View
       accessible={false}
-      style={[styles.orb, { backgroundColor: color, transform: [{ scale }] }]}
+      style={[
+        {
+          // Keep all shadow settings together so the web glow stays purple.
+          shadowColor: "#8B93FF",
+          shadowOpacity: 0.9,
+          shadowOffset: { width: 0, height: 0 },
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          shadowRadius: (size * 30) / 190,
+          backgroundColor: colors.accent,
+          transform: [{ scale }],
+        },
+      ]}
     />
   );
 }
@@ -206,45 +211,12 @@ export default function Home() {
       />
     );
   }
-  async function handleSignOut() {
-    try {
-      const response = await fetch(`${API_BASE_URL}/auth/logout`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!response.ok) {
-        console.error(`Could not revoke the login session (HTTP ${response.status}).`);
-      }
-    } catch (error) {
-      console.error("Could not revoke the login session:", error);
-    } finally {
-      signOut();
-    }
-  }
-  return (
-    <ChatScreen
-      userId={email}
-      token={token}
-      isAdmin={role === "admin"}
-      onSignOut={handleSignOut}
-    />
-  );
+  return <ChatScreen userId={email} token={token} />;
 }
 
-function ChatScreen({
-  userId,
-  token,
-  isAdmin,
-  onSignOut,
-}: {
-  userId: string;
-  token: string;
-  isAdmin: boolean;
-  onSignOut: () => void;
-}) {
-  const { width } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const isWideScreen = width >= 900;
+function ChatScreen({ userId, token }: { userId: string; token: string }) {
+  const { width, height } = useWindowDimensions();
+  const orbSize = Math.min(190, Math.max(120, height * 0.23));
   const [messages, setMessages] = useState<Msg[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [input, setInput] = useState("");
@@ -262,10 +234,29 @@ function ChatScreen({
     setOrbPaused,
   } = useAccessibility();
   const colors = useAccessibilityColors();
-  const [showFaq, setShowFaq] = useState(false);
-  const [showChatHistory, setShowChatHistory] = useState(true);
+  const [showChat, setShowChat] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [displayName, setDisplayName] = useState(userId.split("@")[0]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE_URL}/profile`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = (await response.json()) as { profile?: { user_name?: unknown } | null };
+        const saved = data.profile?.user_name;
+        // The profile name defaults to the email, so only use a real name.
+        if (active && typeof saved === "string" && saved.trim() && !saved.includes("@")) {
+          setDisplayName(saved.trim().split(/\s+/)[0]);
+        }
+      })
+      .catch((error: unknown) => console.error("Could not load your name:", error));
+    return () => {
+      active = false;
+    };
+  }, [token]);
   const activeRequest = useRef<AbortController | null>(null);
-  const chatScroll = useRef<ScrollView | null>(null);
+  const chatScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
@@ -346,7 +337,8 @@ function ChatScreen({
         createdAt,
       },
     ]);
-    setShowFaq(false);
+    setShowChat(true);
+    setShowSuggestions(false);
     setInput("");
     setThinking(true);
     setTypingMessageId(assistantId);
@@ -454,315 +446,222 @@ function ChatScreen({
     }
   }
 
-  const suggestions = ["What's my credit score?", "What fees am I paying?", "How can I improve my score?", "What is my monthly subscription cost?", "What is my credit utilization?", "What is my credit history length?", "What is my credit mix?", "What are recent inquiries on my account?"];
+  const suggestions = [
+    "What's my credit score?",
+    "How can I improve my score?",
+    "What fees am I paying?",
+    "What is my monthly subscription cost?",
+    "What is my credit utilization?",
+    "What is my credit history length?",
+    "What is my credit mix?",
+    "What are recent inquiries on my account?",
+  ];
+  // The welcome screen stays short. The chat button lists every question.
+  const welcomeSuggestions = [
+    "What's my credit score?",
+    "How can I improve my score?",
+    "What fees am I paying?",
+    "What is my credit utilization?",
+  ];
   const controlTextStyle = {
     color: colors.text,
     fontFamily: readableFontFamily,
-    fontSize: 13 * fontScale,
+    fontSize: 14 * fontScale,
     letterSpacing: dyslexiaFriendly ? 0.5 : 0,
     lineHeight: 18 * fontScale * lineSpacing,
   };
+  const titleStyle = [
+    controlTextStyle,
+    styles.heroTitle,
+    {
+      fontSize: (width >= 700 ? 34 : 25) * fontScale,
+      lineHeight: (width >= 700 ? 38 : 29) * fontScale * lineSpacing,
+    },
+  ];
+  const sendDisabled = thinking || historyLoading || typingMessageId !== null || !input.trim();
+  const outline = { backgroundColor: colors.surface, borderColor: colors.border };
+
   return (
     <KeyboardAvoidingView
-      style={[
-        styles.screen,
-        { backgroundColor: colors.background },
-        isWideScreen && styles.screenWide,
-      ]}
+      style={[styles.screen, { backgroundColor: colors.background }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Update profile"
-        onPress={() => router.push("/generator")}
-        style={[
-          styles.profileQuickAction,
-          {
-            top: insets.top + 10,
-            backgroundColor: highContrast ? colors.accent : colors.surface,
-            borderColor: colors.border,
-          },
-        ]}>
-        <Text
-          style={[
-            controlTextStyle,
-            {
-              color: highContrast ? colors.accentText : colors.text,
-              fontWeight: "600",
-            },
-          ]}>
-          Update Profile
-        </Text>
-      </Pressable>
-      <Text
-        accessibilityRole="header"
-        style={[
-          styles.greeting,
-          isWideScreen && styles.greetingWide,
-          {
-            color: colors.text,
-            fontFamily: readableFontFamily,
-            fontSize: 22 * fontScale,
-            lineHeight: 28 * fontScale * lineSpacing,
-            letterSpacing: dyslexiaFriendly ? 0.5 : 0,
-          },
-        ]}>
-        Welcome to LUCI! How can I help you today?
-      </Text>
-        <View style={styles.topActions}>
-          {isAdmin && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.replace("/admin")}
-              style={[
-                styles.topActionButton,
-                {
-                  backgroundColor: highContrast ? colors.surface : "#DDEBFF",
-                  borderColor: colors.border,
-                  borderWidth: highContrast ? 1 : 0,
-                },
-              ]}>
-              <Text style={[controlTextStyle, styles.topActionText, { color: colors.text }]}>
-                Return to admin home
+      <View style={styles.column}>
+        {showChat ? (
+          <>
+            <View style={styles.chatHeader}>
+              <Orb state={thinking ? "thinking" : "idle"} paused={orbPaused} size={64} />
+              <Text
+                accessibilityRole="header"
+                style={[controlTextStyle, styles.chatHeaderText]}>
+                Chat with LUCI
               </Text>
-            </Pressable>
-          )}
-          <Pressable
-            accessibilityRole="button"
-            onPress={onSignOut}
-            style={[
-              styles.topActionButton,
-              {
-                backgroundColor: highContrast ? colors.surface : "#DDEBFF",
-                borderColor: colors.border,
-                borderWidth: highContrast ? 1 : 0,
-              },
-            ]}>
-            <Text style={[controlTextStyle, styles.topActionText, { color: colors.text }]}>
-              Log out
-            </Text>
-          </Pressable>
-        </View>
-        <Text style={[controlTextStyle, { color: colors.secondaryText, textAlign: "center" }]}>
-          Your chat history is saved to your account and will be here when you return.
-        </Text>
-
-      <View style={[styles.mainContent, isWideScreen && styles.mainContentWide]}>
-        <View
-          style={[
-            styles.leftColumn,
-            isWideScreen && styles.leftColumnWide,
-          ]}>
-          <View style={styles.orbWrap}>
-            <Orb
-              state={thinking ? "thinking" : "idle"}
-              paused={orbPaused}
-              color={colors.orb}
-            />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showSuggestions }}
+                onPress={() => setShowSuggestions((visible) => !visible)}
+                style={[styles.pill, outline]}>
+                <Text style={controlTextStyle}>
+                  {showSuggestions ? "Hide suggested questions" : "See suggested questions"}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setShowChat(false)}
+                style={[styles.pill, outline]}>
+                <Text style={controlTextStyle}>Back to welcome</Text>
+              </Pressable>
+            </View>
+            {showSuggestions ? (
+              <ScrollView
+                style={styles.suggestionPanel}
+                contentContainerStyle={[styles.suggestions, styles.suggestionPanelContent]}>
+                {suggestions.map((suggestion) => (
+                  <Pressable
+                    key={suggestion}
+                    accessibilityRole="button"
+                    disabled={thinking || historyLoading || typingMessageId !== null}
+                    onPress={() => void send(suggestion)}
+                    style={[
+                      styles.pill,
+                      outline,
+                      (thinking || historyLoading || typingMessageId !== null) && styles.disabledButton,
+                    ]}>
+                    <Text style={controlTextStyle}>{suggestion}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+            <ScrollView
+              ref={chatScroll}
+              accessibilityLabel="Chat messages"
+              onContentSizeChange={() => chatScroll.current?.scrollToEnd({ animated: false })}
+              style={styles.chat}
+              contentContainerStyle={styles.chatContent}>
+              {historyLoading && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[controlTextStyle, { color: colors.secondaryText, textAlign: "center" }]}>
+                  Loading your saved history...
+                </Text>
+              )}
+              {messages.map((m) => (
+                <View
+                  key={m.id}
+                  style={[
+                    styles.bubble,
+                    m.role === "user"
+                      ? { backgroundColor: colors.accent, alignSelf: "flex-end" }
+                      : {
+                          backgroundColor: colors.surface,
+                          alignSelf: "flex-start",
+                          borderColor: colors.border,
+                          borderWidth: 1,
+                        },
+                  ]}>
+                  <Text
+                    style={[
+                      controlTextStyle,
+                      { color: m.role === "user" ? colors.accentText : colors.surfaceText },
+                    ]}>
+                    {m.id === typingMessageId
+                      ? typingTokens.slice(0, typingWordCount).join("")
+                      : m.text}
+                  </Text>
+                  <Text
+                    style={[
+                      controlTextStyle,
+                      styles.messageTimestamp,
+                      { color: m.role === "user" ? colors.accentText : colors.secondaryText },
+                    ]}>
+                    {new Date(m.createdAt).toLocaleString()}
+                  </Text>
+                </View>
+              ))}
+              {thinking && (
+                <View style={styles.pendingRow}>
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={[controlTextStyle, { color: colors.secondaryText }]}>
+                    Thinking...
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={cancelRequest}
+                    style={[styles.pill, outline]}>
+                    <Text style={controlTextStyle}>Cancel question</Text>
+                  </Pressable>
+                </View>
+              )}
+            </ScrollView>
+          </>
+        ) : (
+          <ScrollView style={styles.chat} contentContainerStyle={styles.hero}>
+            <Orb state={thinking ? "thinking" : "idle"} paused={orbPaused} size={orbSize} />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={orbPaused ? "Resume orb animation" : "Pause orb animation"}
               accessibilityState={{ checked: orbPaused }}
               onPress={() => setOrbPaused((paused) => !paused)}
-              style={[
-                styles.orbButton,
-                { backgroundColor: colors.accent },
-              ]}>
-              <Text
-                style={[
-                  controlTextStyle,
-                  { color: colors.accentText, fontWeight: "600" },
-                ]}>
+              style={styles.textButton}>
+              <Text style={[controlTextStyle, { color: colors.secondaryText, fontSize: 12 * fontScale }]}>
                 {orbPaused ? "Resume orb animation" : "Pause orb animation"}
               </Text>
             </Pressable>
-          </View>
-        </View>
-
-        <View style={[styles.conversation, isWideScreen && styles.conversationWide]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showChatHistory }}
-            onPress={() => setShowChatHistory((visible) => !visible)}
-            style={[
-              styles.historyToggle,
-              {
-                backgroundColor: highContrast ? colors.surface : "#DDEBFF",
-                borderColor: colors.border,
-              },
-            ]}>
-            <Text style={[controlTextStyle, { color: colors.text, fontWeight: "600" }]}>
-              {showChatHistory ? "Hide chat history" : "Show chat history"}
-            </Text>
-          </Pressable>
-          <ScrollView
-            ref={chatScroll}
-            accessibilityLabel="Chat messages and suggested questions"
-            onContentSizeChange={() => chatScroll.current?.scrollToEnd({ animated: false })}
-            style={styles.chat}
-            contentContainerStyle={[
-              styles.chatContent,
-              isWideScreen && styles.chatContentWide,
-            ]}>
-            {historyLoading && (
-              <Text
-                accessibilityLiveRegion="polite"
-                style={[controlTextStyle, { color: colors.secondaryText, textAlign: "center" }]}>
-                Loading your saved history...
-              </Text>
-            )}
-            {showChatHistory && messages.map((m) => (
-              <View
-                key={m.id}
-                style={[
-                  styles.bubble,
-                  m.role === "user"
-                    ? {
-                        backgroundColor: colors.accent,
-                        alignSelf: "flex-end",
-                      }
-                    : {
-                        backgroundColor: colors.surface,
-                        alignSelf: "flex-start",
-                        borderColor: colors.border,
-                        borderWidth: highContrast ? 1 : 0,
-                      },
-                ]}>
-                <Text
-                  style={[
-                    controlTextStyle,
-                    {
-                      color: m.role === "user" ? colors.accentText : colors.surfaceText,
-                    },
-                  ]}>
-                  {m.id === typingMessageId
-                    ? typingTokens.slice(0, typingWordCount).join("")
-                    : m.text}
-                </Text>
-                <Text
-                  style={[
-                    controlTextStyle,
-                    styles.messageTimestamp,
-                    {
-                      color: m.role === "user"
-                        ? colors.accentText
-                        : colors.secondaryText,
-                    },
-                  ]}>
-                  {new Date(m.createdAt).toLocaleString()}
-                </Text>
-              </View>
-            ))}
-            {thinking && (
-              <View style={styles.pendingRow}>
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    controlTextStyle,
-                    { color: colors.secondaryText, textAlign: "center" },
-                  ]}>
-                  Thinking...
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={cancelRequest}
-                  style={[styles.cancelButton, { borderColor: colors.border }]}>
-                  <Text style={[controlTextStyle, { color: colors.text }]}>
-                    Cancel question
-                  </Text>
-                </Pressable>
-              </View>
-            )}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: showFaq }}
-              onPress={() => setShowFaq((visible) => !visible)}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: highContrast ? colors.surface : "#DDEBFF",
-                  borderColor: colors.border,
-                },
-              ]}>
-              <Text style={[controlTextStyle, { color: colors.text, fontWeight: "600" }]}>
-                {showFaq ? "Hide frequently asked questions" : "See frequently asked questions"}
-              </Text>
-            </Pressable>
-            {showFaq &&
-              suggestions.map((suggestion) => (
+            <View accessible accessibilityRole="header">
+              <Text style={titleStyle}>Welcome to LUCI, {displayName}.</Text>
+              <Text style={[titleStyle, { color: colors.accent }]}>How can I help you?</Text>
+            </View>
+            <View style={styles.suggestions}>
+              {welcomeSuggestions.map((suggestion) => (
                 <Pressable
                   key={suggestion}
                   accessibilityRole="button"
+                  disabled={thinking || historyLoading || typingMessageId !== null}
                   onPress={() => void send(suggestion)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: highContrast ? colors.surface : "#DDEBFF",
-                      borderColor: colors.border,
-                    },
-                  ]}>
-                  <Text style={[controlTextStyle, { color: colors.text }]}>
-                    {suggestion}
-                  </Text>
+                  style={[styles.pill, outline]}>
+                  <Text style={controlTextStyle}>{suggestion}</Text>
                 </Pressable>
               ))}
-          </ScrollView>
-
-          {(listening || voiceBusy || voiceError.length > 0) && (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[
-                controlTextStyle,
-                {
-                  color: voiceError
-                    ? (highContrast ? colors.accent : "#B00020")
-                    : colors.secondaryText,
-                  textAlign: "center",
-                  paddingHorizontal: 12,
-                },
-              ]}>
-              {listening
-                ? "Listening... Speak naturally, then tap Stop & send."
-                : voiceError || "Processing voice..."}
-            </Text>
-          )}
-          <View style={styles.inputRow}>
-            <TextInput
-              accessibilityLabel="Ask about your credit"
-              placeholderTextColor={highContrast ? "#FFFFFF" : "#60646C"}
-              style={[
-                styles.input,
-                controlTextStyle,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                  borderWidth: highContrast ? 1 : 0,
-                  color: colors.surfaceText,
-                },
-              ]}
-              value={input}
-              onChangeText={setInput}
-              placeholder="Ask about your credit..."
-              onSubmitEditing={() => send(input)}
-              returnKeyType="send"
-            />
+            </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Send message"
-              disabled={thinking || historyLoading || typingMessageId !== null || !input.trim()}
-              onPress={() => void send(input)}
-              style={[
-                styles.send,
-                { backgroundColor: colors.accent },
-                (thinking || historyLoading || typingMessageId !== null || !input.trim()) && styles.disabledButton,
-              ]}>
-              <Text
-                style={[
-                  controlTextStyle,
-                  { color: colors.accentText, fontWeight: "600" },
-                ]}>
-                Send
+              onPress={() => setShowChat(true)}
+              style={styles.textButton}>
+              <Text style={[controlTextStyle, { color: colors.accent, fontWeight: "700" }]}>
+                View chat history
               </Text>
             </Pressable>
+          </ScrollView>
+        )}
+
+        {(listening || voiceBusy || voiceError.length > 0) && (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[
+              controlTextStyle,
+              {
+                color: voiceError ? colors.error : colors.secondaryText,
+                textAlign: "center",
+                paddingHorizontal: 12,
+              },
+            ]}>
+            {listening
+              ? "Listening... Speak naturally, then tap Stop & send."
+              : voiceError || "Processing voice..."}
+          </Text>
+        )}
+
+        <View style={[styles.composer, outline, { shadowColor: colors.orb }]}>
+          <TextInput
+            accessibilityLabel="Ask about your credit"
+            placeholderTextColor={colors.secondaryText}
+            style={[styles.input, controlTextStyle, { color: colors.surfaceText }]}
+            value={input}
+            onChangeText={setInput}
+            placeholder="Ask about your credit..."
+            onSubmitEditing={() => send(input)}
+            returnKeyType="send"
+          />
+          <View style={styles.composerActions}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={listening ? "Stop voice input and send" : "Use voice"}
@@ -770,20 +669,32 @@ function ChatScreen({
               disabled={thinking || voiceBusy}
               onPress={() => void toggleVoiceInput()}
               style={[
-                styles.send,
-                {
-                  backgroundColor: listening && !highContrast
-                    ? "#B00020"
-                    : colors.accent,
-                },
+                styles.pill,
+                { backgroundColor: colors.soft, borderColor: colors.border },
+                listening && { backgroundColor: colors.error },
                 (thinking || voiceBusy) && styles.disabledButton,
               ]}>
               <Text
                 style={[
                   controlTextStyle,
-                  { color: colors.accentText, fontWeight: "600" },
+                  { fontWeight: "600" },
+                  listening && { color: highContrast ? "#000000" : "#FFFFFF" },
                 ]}>
-                {listening ? "Stop & send" : "Use voice"}
+                {listening ? "Stop & send" : "🎙 Use voice"}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send message"
+              disabled={sendDisabled}
+              onPress={() => void send(input)}
+              style={[
+                styles.pill,
+                { backgroundColor: colors.accent, borderColor: colors.accent },
+                sendDisabled && styles.disabledButton,
+              ]}>
+              <Text style={[controlTextStyle, { color: colors.accentText, fontWeight: "700" }]}>
+                Send ↑
               </Text>
             </Pressable>
           </View>
@@ -794,43 +705,42 @@ function ChatScreen({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 16 },
-  screenWide: { width: "100%", paddingHorizontal: 32 },
-  greeting: { textAlign: "center", marginTop: 24, marginBottom: 12, paddingHorizontal: 12, paddingVertical: 12 },
-  greetingWide: { marginTop: 28, marginBottom: 20 },
-  profileQuickAction: {
-    position: "absolute",
-    right: 68,
-    zIndex: 999,
+  screen: { flex: 1, alignItems: "center", paddingHorizontal: 16 },
+  column: { flex: 1, width: "100%", maxWidth: 820, minHeight: 0 },
+  hero: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 14, paddingVertical: 16 },
+  heroTitle: { textAlign: "center", fontWeight: "700" },
+  suggestions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 },
+  textButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12 },
+  pill: {
     minHeight: 44,
     justifyContent: "center",
-    paddingHorizontal: 12,
-    borderRadius: 16,
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 22,
     borderWidth: 1,
   },
-  topActions: { flexDirection: "row", justifyContent: "center", gap: 8, marginBottom: 8 },
-  topActionButton: { minHeight: 40, justifyContent: "center", paddingHorizontal: 14, borderRadius: 16, backgroundColor: "#DDEBFF" },
-  topActionText: { color: "#3158D4", fontSize: 13, fontWeight: "600" },
-  mainContent: { flex: 1, minHeight: 0 },
-  mainContentWide: { flexDirection: "row", gap: 32 },
-  leftColumn: { gap: 8 },
-  leftColumnWide: { flex: 1, justifyContent: "space-between", paddingBottom: 20 },
-  conversation: { flex: 1, minHeight: 0 },
-  conversationWide: { flex: 1.15 },
-  orbWrap: { alignItems: "center", marginVertical: 8, gap: 12 },
-  orb: { width: 190, height: 190, borderRadius: 95, backgroundColor: "#4066E0", shadowColor: "#8B93FF", shadowRadius: 30, shadowOpacity: 0.9, shadowOffset: { width: 0, height: 0 } },
+  chatHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, paddingVertical: 8 },
+  chatHeaderText: { flex: 1, minWidth: 130, fontWeight: "700" },
+  suggestionPanel: { flexGrow: 0, maxHeight: 220 },
+  suggestionPanelContent: { paddingVertical: 8 },
   chat: { flex: 1 },
-  chatContent: { gap: 8, padding: 12 },
-  chatContentWide: { alignItems: "flex-end", justifyContent: "center", flexGrow: 1, paddingHorizontal: 24 },
-  historyToggle: { alignSelf: "center", minHeight: 40, justifyContent: "center", paddingHorizontal: 14, borderRadius: 16, borderWidth: 1 },
-  chip: { padding: 12, borderRadius: 16, borderWidth: 1, alignSelf: "center", minHeight: 44, justifyContent: "center" },
-  bubble: { padding: 12, borderRadius: 16, maxWidth: "85%", gap: 4 },
+  chatContent: { gap: 10, paddingVertical: 12 },
+  bubble: { padding: 14, borderRadius: 18, maxWidth: "85%", gap: 4 },
   messageTimestamp: { fontSize: 11, lineHeight: 14, textAlign: "right" },
   pendingRow: { alignItems: "center", gap: 8 },
-  cancelButton: { minHeight: 40, justifyContent: "center", borderWidth: 1, borderRadius: 14, paddingHorizontal: 14 },
-  orbButton: { minHeight: 44, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, justifyContent: "center", alignItems: "center" },
-  inputRow: { flexDirection: "row", paddingVertical: 12, gap: 8, alignItems: "stretch" },
-  input: { flex: 1, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, minHeight: 44 },
-  send: { borderRadius: 20, paddingHorizontal: 18, justifyContent: "center", alignItems: "center", minHeight: 44 },
+  composer: {
+    marginVertical: 12,
+    padding: 12,
+    gap: 8,
+    borderRadius: 24,
+    borderWidth: 1,
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 3,
+  },
+  input: { minHeight: 48, paddingHorizontal: 8 },
+  composerActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 8 },
   disabledButton: { opacity: 0.5 },
 });

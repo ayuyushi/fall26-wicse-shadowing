@@ -234,7 +234,9 @@ export function AuthScreen({
             {adminMode ? (isSignUp ? "Create admin account" : "Admin sign in") : "Welcome to LUCI"}
           </AccessibleText>
           <AccessibleText style={[styles.subtitle, { color: colors.secondaryText }]}>
-            Enter admin email and password to continue.
+            {adminMode
+              ? "Enter admin email and password to continue."
+              : "Your accessible financial credit assistant."}
           </AccessibleText>
 
           {adminMode ? (

@@ -305,6 +305,12 @@ class LiveProfileFlowTests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["role"], "user")
+            self.assertTrue(response.json()["is_new_user"])
+            returning_response = self.client.post(
+                "/auth/google", json={"id_token": "verified-google-token"}
+            )
+            self.assertEqual(returning_response.status_code, 200)
+            self.assertFalse(returning_response.json()["is_new_user"])
             google_headers = {
                 "Authorization": f"Bearer {response.json()['access_token']}"
             }

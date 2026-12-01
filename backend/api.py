@@ -422,17 +422,19 @@ def google_sign_in(credentials: GoogleCredentials):
             status_code=403,
             detail="Administrator accounts must use Continue as admin.",
         )
-    token = create_google_session(email, subject)
-    if token is None:
+    session = create_google_session(email, subject)
+    if session is None:
         raise HTTPException(
             status_code=409,
             detail="This Google account is already linked to another LUCI account.",
         )
+    token, is_new_user = session
     return {
         "access_token": token,
         "token_type": "bearer",
         "email": email,
         "role": "user",
+        "is_new_user": is_new_user,
     }
 
 

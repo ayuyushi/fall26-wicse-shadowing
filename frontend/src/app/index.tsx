@@ -12,6 +12,7 @@ import {
 } from "expo-audio";
 import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AuthScreen } from "@/components/auth-screen";
 import { useAuth } from "@/components/auth-context";
 import { useAccessibility, useAccessibilityColors } from "@/components/accessibility-context";
@@ -192,9 +193,15 @@ export default function Home() {
   if (email === null || token === null) {
     return (
       <AuthScreen
-        onAuthenticated={(signedInEmail, accessToken, role) => {
+        onAuthenticated={(signedInEmail, accessToken, role, isNewGoogleUser) => {
           signIn(signedInEmail, accessToken, role);
-          router.replace(role === "admin" ? "/admin" : "/generator");
+          router.replace(
+            role === "admin"
+              ? "/admin"
+              : isNewGoogleUser
+                ? "/generator"
+                : "/",
+          );
         }}
       />
     );
@@ -236,6 +243,7 @@ function ChatScreen({
   onSignOut: () => void;
 }) {
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isWideScreen = width >= 900;
   const [messages, setMessages] = useState<Msg[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -462,6 +470,29 @@ function ChatScreen({
         isWideScreen && styles.screenWide,
       ]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Update profile"
+        onPress={() => router.push("/generator")}
+        style={[
+          styles.profileQuickAction,
+          {
+            top: insets.top + 10,
+            backgroundColor: highContrast ? colors.accent : colors.surface,
+            borderColor: colors.border,
+          },
+        ]}>
+        <Text
+          style={[
+            controlTextStyle,
+            {
+              color: highContrast ? colors.accentText : colors.text,
+              fontWeight: "600",
+            },
+          ]}>
+          Update Profile
+        </Text>
+      </Pressable>
       <Text
         accessibilityRole="header"
         style={[
@@ -495,21 +526,6 @@ function ChatScreen({
               </Text>
             </Pressable>
           )}
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push("/generator")}
-            style={[
-              styles.topActionButton,
-              {
-                backgroundColor: highContrast ? colors.surface : "#DDEBFF",
-                borderColor: colors.border,
-                borderWidth: highContrast ? 1 : 0,
-              },
-            ]}>
-            <Text style={[controlTextStyle, styles.topActionText, { color: colors.text }]}>
-              Update Profile
-            </Text>
-          </Pressable>
           <Pressable
             accessibilityRole="button"
             onPress={onSignOut}
@@ -782,6 +798,16 @@ const styles = StyleSheet.create({
   screenWide: { width: "100%", paddingHorizontal: 32 },
   greeting: { textAlign: "center", marginTop: 24, marginBottom: 12, paddingHorizontal: 12, paddingVertical: 12 },
   greetingWide: { marginTop: 28, marginBottom: 20 },
+  profileQuickAction: {
+    position: "absolute",
+    right: 68,
+    zIndex: 999,
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
   topActions: { flexDirection: "row", justifyContent: "center", gap: 8, marginBottom: 8 },
   topActionButton: { minHeight: 40, justifyContent: "center", paddingHorizontal: 14, borderRadius: 16, backgroundColor: "#DDEBFF" },
   topActionText: { color: "#3158D4", fontSize: 13, fontWeight: "600" },

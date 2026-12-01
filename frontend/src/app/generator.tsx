@@ -6,6 +6,7 @@ import {
   StyleSheet,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AuthScreen } from "@/components/auth-screen";
 import { useAuth } from "@/components/auth-context";
 import { AccessibleText, AccessibleTextInput } from "@/components/accessible-text";
@@ -374,9 +375,15 @@ export default function DataGenerator() {
   if (email === null || token === null) {
     return (
       <AuthScreen
-        onAuthenticated={(signedInEmail, accessToken, signedInRole) => {
+        onAuthenticated={(signedInEmail, accessToken, signedInRole, isNewGoogleUser) => {
           signIn(signedInEmail, accessToken, signedInRole);
-          router.replace(signedInRole === "admin" ? "/admin" : "/generator");
+          router.replace(
+            signedInRole === "admin"
+              ? "/admin"
+              : isNewGoogleUser
+                ? "/generator"
+                : "/",
+          );
         }}
       />
     );
@@ -401,6 +408,7 @@ function ProfileEditor({
   token: string;
   isAdminEditing: boolean;
 }) {
+  const insets = useSafeAreaInsets();
   const { highContrast } = useAccessibility();
   const colors = useAccessibilityColors();
   const [form, setForm] = useState<ProfileForm>(() => ({
@@ -614,6 +622,39 @@ function ProfileEditor({
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={isAdminEditing ? "Save profile changes" : "Update profile"}
+        accessibilityState={{
+          disabled: busy || profileLoading || profileLoadFailed,
+        }}
+        disabled={busy || profileLoading || profileLoadFailed}
+        onPress={() => void generate()}
+        style={[
+          styles.generateQuickAction,
+          {
+            top: insets.top + 10,
+            backgroundColor: highContrast ? colors.accent : colors.surface,
+            borderColor: colors.border,
+          },
+          (busy || profileLoading || profileLoadFailed) && styles.disabled,
+        ]}>
+        <AccessibleText
+          style={[
+            styles.generateQuickActionText,
+            { color: highContrast ? colors.accentText : colors.text },
+          ]}>
+          {profileLoading
+            ? "Loading profile..."
+            : busy
+              ? "Updating..."
+              : profileLoadFailed
+                ? "Profile unavailable"
+                : isAdminEditing
+                  ? "Save profile"
+                  : "Update Profile"}
+        </AccessibleText>
+      </Pressable>
       <View style={styles.header}>
         <Pressable
           accessibilityRole="button"
@@ -906,28 +947,6 @@ function ProfileEditor({
             {error}
           </AccessibleText>
         ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{
-            disabled: busy || profileLoading || profileLoadFailed,
-          }}
-          disabled={busy || profileLoading || profileLoadFailed}
-          onPress={() => void generate()}
-          style={[
-            styles.generateButton,
-            { backgroundColor: colors.accent },
-            (busy || profileLoading || profileLoadFailed) && styles.disabled,
-          ]}>
-          <AccessibleText style={[styles.generateText, { color: colors.accentText }]}>
-            {profileLoading
-              ? "Loading profile..."
-              : busy
-                ? "Updating..."
-                : profileLoadFailed
-                  ? "Could not load profile"
-                  : "Update Profile"}
-          </AccessibleText>
-        </Pressable>
         {preview.length > 0 ? (
           <View
             style={[
@@ -982,6 +1001,17 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#F5F9FF" },
   header: { gap: 8, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
   backButton: { alignSelf: "flex-start", minHeight: 40, justifyContent: "center" },
+  generateQuickAction: {
+    position: "absolute",
+    right: 68,
+    zIndex: 999,
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  generateQuickActionText: { fontSize: 13, fontWeight: "600" },
   backText: { color: "#3158D4", fontSize: 14, fontWeight: "600" },
   title: { color: "#22277A", fontSize: 25, fontWeight: "700" },
   subtitle: { color: "#59627A", fontSize: 14, lineHeight: 20 },
@@ -1045,14 +1075,6 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   toastText: { fontSize: 14, fontWeight: "600", lineHeight: 20 },
-  generateButton: {
-    minHeight: 48,
-    borderRadius: 14,
-    backgroundColor: "#4066E0",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  generateText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
   disabled: { opacity: 0.55 },
   resultCard: { gap: 10, padding: 16, borderRadius: 16, backgroundColor: "#FFFFFF" },
   resultTitle: { color: "#22277A", fontSize: 17, fontWeight: "700" },

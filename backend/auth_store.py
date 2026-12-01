@@ -167,7 +167,7 @@ def create_session(email: str, auth_method: str = "local") -> str:
     return token
 
 
-def create_google_session(email: str, subject: str) -> str | None:
+def create_google_session(email: str, subject: str) -> tuple[str, bool] | None:
     normalized_email = email.strip().lower()
     if normalized_email in admin_emails():
         return None
@@ -182,6 +182,7 @@ def create_google_session(email: str, subject: str) -> str | None:
             "SELECT role, google_subject FROM users WHERE email = ?",
             (normalized_email,),
         ).fetchone()
+        is_new_user = user is None
         if user is not None:
             if user["role"] == "admin":
                 return None
@@ -204,7 +205,7 @@ def create_google_session(email: str, subject: str) -> str | None:
                 "VALUES (?, ?, ?, 'user', ?)",
                 (normalized_email, salt, password_hash, subject),
             )
-    return create_session(normalized_email, "google")
+    return create_session(normalized_email, "google"), is_new_user
 
 
 def get_session_identity(token: str) -> dict[str, str] | None:

@@ -26,8 +26,9 @@ $env:EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID = "ID"
 npx expo start --web
 ```
 
-Standard users sign in with Google. Admins choose **Continue as admin** and
-create or log in to a local account using the existing email/password flow.
+Standard users sign in with Google. New Google users are sent to profile setup;
+returning Google users go directly to chat. Admins choose **Continue as admin**
+and create or log in to a local account using the existing email/password flow.
 Admin access is enforced by the backend and granted only to identifiers in
 `LUCI_ADMIN_EMAILS`; the button itself does not grant privileges. Set that
 environment variable to one or more comma-separated local admin identifiers

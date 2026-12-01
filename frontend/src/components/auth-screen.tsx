@@ -44,7 +44,12 @@ declare global {
 export function AuthScreen({
   onAuthenticated,
 }: {
-  onAuthenticated: (email: string, token: string, role: AuthRole) => void;
+  onAuthenticated: (
+    email: string,
+    token: string,
+    role: AuthRole,
+    isNewGoogleUser: boolean,
+  ) => void;
 }) {
   const [adminMode, setAdminMode] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
@@ -80,11 +85,13 @@ export function AuthScreen({
         !("access_token" in data) ||
         typeof data.access_token !== "string" ||
         !("role" in data) ||
-        data.role !== "user"
+        data.role !== "user" ||
+        !("is_new_user" in data) ||
+        typeof data.is_new_user !== "boolean"
       ) {
         throw new Error("The server returned an invalid Google sign-in response.");
       }
-      onAuthenticated(data.email, data.access_token, "user");
+      onAuthenticated(data.email, data.access_token, "user", data.is_new_user);
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -196,7 +203,7 @@ export function AuthScreen({
       ) {
         throw new Error("The server returned an invalid sign-in response.");
       }
-      onAuthenticated(data.email, data.access_token, data.role);
+      onAuthenticated(data.email, data.access_token, data.role, false);
     } catch (requestError) {
       setError(
         requestError instanceof Error

@@ -5,9 +5,13 @@ import {
   Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
 } from "react-native";
 import {
-  ExpoSpeechRecognitionModule,
-  useSpeechRecognitionEvent,
-} from "expo-speech-recognition";
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from "expo-audio";
+import { File } from "expo-file-system";
+import { fetch as expoFetch } from "expo/fetch";
 import { AuthScreen } from "@/components/auth-screen";
 import { useAuth } from "@/components/auth-context";
 import { useAccessibility, useAccessibilityColors } from "@/components/accessibility-context";
@@ -15,7 +19,7 @@ import { useAccessibility, useAccessibilityColors } from "@/components/accessibi
 const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000"
 ).replace(/\/+$/, "");
-const API_URL = `${API_BASE_URL}/chat`;
+const API_URL = `${API_BASE_URL}/chat/stream`;
 
 type Msg = {
   id: string;
@@ -57,8 +61,13 @@ function parseHistory(data: unknown): Msg[] {
   });
 }
 
-async function askAgent(token: string, text: string, signal: AbortSignal): Promise<string> {
-  const res = await fetch(API_URL, {
+async function askAgent(
+  token: string,
+  text: string,
+  signal: AbortSignal,
+  onText: (text: string, replace: boolean) => void,
+): Promise<string> {
+  const res = await expoFetch(API_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -70,16 +79,76 @@ async function askAgent(token: string, text: string, signal: AbortSignal): Promi
   if (!res.ok) {
     throw new Error(`Backend returned HTTP ${res.status}.`);
   }
-  const data: unknown = await res.json();
-  if (
-    typeof data !== "object" ||
-    data === null ||
-    !("reply" in data) ||
-    typeof data.reply !== "string"
-  ) {
-    throw new Error("Backend response did not contain a reply.");
+  if (!res.body) {
+    throw new Error("Backend response did not include a readable stream.");
   }
-  return data.reply;
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let reply: string | null = null;
+  const handleEvent = (block: string) => {
+    const dataLine = block.split(/\r?\n/).find((line) => line.startsWith("data: "));
+    if (!dataLine) return;
+    const event: unknown = JSON.parse(dataLine.slice(6));
+    if (typeof event !== "object" || event === null || !("type" in event)) {
+      throw new Error("Backend returned an invalid chat stream event.");
+    }
+    if (
+      (event.type === "chunk" || event.type === "replace") &&
+      "text" in event &&
+      typeof event.text === "string"
+    ) {
+      onText(event.text, event.type === "replace");
+    } else if (event.type === "done" && "reply" in event && typeof event.reply === "string") {
+      reply = event.reply;
+    } else {
+      throw new Error("Backend returned an invalid chat stream event.");
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done });
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      handleEvent(buffer.slice(0, boundary));
+      buffer = buffer.slice(boundary + 2);
+      boundary = buffer.indexOf("\n\n");
+    }
+    if (done) {
+      if (buffer.trim()) handleEvent(buffer);
+      break;
+    }
+  }
+
+  if (reply === null) {
+    throw new Error("Backend stream ended without a final reply.");
+  }
+  return reply;
+}
+
+async function transcribeAudio(token: string, uri: string): Promise<string> {
+  const form = new FormData();
+  if (Platform.OS === "web") {
+    const blob = await (await fetch(uri)).blob();
+    form.append("file", blob, "question.webm");
+  } else {
+    form.append("file", new File(uri) as unknown as Blob);
+  }
+  const res = await expoFetch(`${API_BASE_URL}/transcribe`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(`Transcription returned HTTP ${res.status}.`);
+  }
+  const data = (await res.json()) as { text?: unknown };
+  if (typeof data.text !== "string") {
+    throw new Error("Backend response did not contain a transcript.");
+  }
+  return data.text.trim();
 }
 
 function Orb({
@@ -119,13 +188,13 @@ function Orb({
 }
 
 export default function Home() {
-  const { email, token, signIn, signOut } = useAuth();
+  const { email, token, role, signIn, signOut } = useAuth();
   if (email === null || token === null) {
     return (
       <AuthScreen
-        onAuthenticated={(signedInEmail, accessToken) => {
-          signIn(signedInEmail, accessToken);
-          router.replace("/generator");
+        onAuthenticated={(signedInEmail, accessToken, role) => {
+          signIn(signedInEmail, accessToken, role);
+          router.replace(role === "admin" ? "/admin" : "/generator");
         }}
       />
     );
@@ -145,16 +214,25 @@ export default function Home() {
       signOut();
     }
   }
-  return <ChatScreen userId={email} token={token} onSignOut={handleSignOut} />;
+  return (
+    <ChatScreen
+      userId={email}
+      token={token}
+      isAdmin={role === "admin"}
+      onSignOut={handleSignOut}
+    />
+  );
 }
 
 function ChatScreen({
   userId,
   token,
+  isAdmin,
   onSignOut,
 }: {
   userId: string;
   token: string;
+  isAdmin: boolean;
   onSignOut: () => void;
 }) {
   const { width } = useWindowDimensions();
@@ -180,8 +258,8 @@ function ChatScreen({
   const [showChatHistory, setShowChatHistory] = useState(true);
   const activeRequest = useRef<AbortController | null>(null);
   const chatScroll = useRef<ScrollView | null>(null);
-  const finalVoiceTranscript = useRef("");
-  const submitVoiceOnStop = useRef(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   useEffect(() => {
     let active = true;
@@ -222,6 +300,7 @@ function ChatScreen({
   useEffect(() => {
     if (!typingMessageId) return;
     if (typingWordCount >= typingTokens.length) {
+      if (thinking) return;
       const timer = setTimeout(() => setTypingMessageId(null), 45);
       return () => clearTimeout(timer);
     }
@@ -229,55 +308,7 @@ function ChatScreen({
       setTypingWordCount((count) => count + 1);
     }, 45);
     return () => clearTimeout(timer);
-  }, [typingMessageId, typingTokens.length, typingWordCount]);
-
-  useSpeechRecognitionEvent("start", () => {
-    setListening(true);
-    setVoiceError("");
-  });
-  useSpeechRecognitionEvent("end", () => {
-    setListening(false);
-    if (submitVoiceOnStop.current) {
-      submitVoiceOnStop.current = false;
-      const transcript = finalVoiceTranscript.current.trim();
-      finalVoiceTranscript.current = "";
-      if (transcript) {
-        void send(transcript);
-      } else {
-        setVoiceError("I didn't catch that. Please try speaking again.");
-      }
-    }
-  });
-  useSpeechRecognitionEvent("result", (event) => {
-    const transcript = event.results.map((result) => result.transcript).join(" ").trim();
-    if (!transcript) return;
-    if (event.isFinal) {
-      const previous = finalVoiceTranscript.current;
-      const normalizedPrevious = previous.toLowerCase();
-      const normalizedTranscript = transcript.toLowerCase();
-      const combined = !previous
-        ? transcript
-        : normalizedTranscript.startsWith(normalizedPrevious)
-          ? transcript
-          : normalizedPrevious.endsWith(normalizedTranscript)
-            ? previous
-            : `${previous} ${transcript}`;
-      finalVoiceTranscript.current = combined;
-      setInput(combined);
-    } else {
-      setInput([finalVoiceTranscript.current, transcript].filter(Boolean).join(" "));
-    }
-  });
-  useSpeechRecognitionEvent("error", (event) => {
-    setListening(false);
-    submitVoiceOnStop.current = false;
-    setVoiceError(`Speech recognition error (${event.error}): ${event.message}`);
-  });
-  useSpeechRecognitionEvent("nomatch", () => {
-    setListening(false);
-    submitVoiceOnStop.current = false;
-    setVoiceError("I didn't catch that. Please try speaking again.");
-  });
+  }, [thinking, typingMessageId, typingTokens.length, typingWordCount]);
 
   const readableFontFamily = dyslexiaFriendly
     ? Platform.select({
@@ -290,42 +321,57 @@ function ChatScreen({
   async function send(text: string) {
     const question = text.trim();
     if (!question || activeRequest.current || historyLoading || typingMessageId) return;
+    const assistantId = `assistant-${Date.now()}`;
+    const createdAt = new Date().toISOString();
     setMessages((m) => [
       ...m,
       {
         id: `user-${Date.now()}`,
         role: "user",
         text: question,
-        createdAt: new Date().toISOString(),
+        createdAt,
+      },
+      {
+        id: assistantId,
+        role: "assistant",
+        text: "",
+        createdAt,
       },
     ]);
     setShowFaq(false);
     setInput("");
     setThinking(true);
+    setTypingMessageId(assistantId);
+    setTypingWordCount(0);
     const controller = new AbortController();
     activeRequest.current = controller;
+    let latestReply = "";
+    const updateReply = (replyText: string, replace: boolean) => {
+      latestReply = replace ? replyText : latestReply + replyText;
+      if (replace) setTypingWordCount(0);
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId
+            ? { ...message, text: replace ? replyText : message.text + replyText }
+            : message,
+        ),
+      );
+    };
     try {
-      const reply = await askAgent(token, question, controller.signal);
-      const id = `assistant-${Date.now()}`;
-      setTypingWordCount(0);
-      setTypingMessageId(id);
-      setMessages((m) => [
-        ...m,
-        { id, role: "assistant", text: reply, createdAt: new Date().toISOString() },
-      ]);
+      const reply = await askAgent(token, question, controller.signal, updateReply);
+      if (latestReply !== reply) updateReply(reply, true);
     } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") return;
+      if (e instanceof Error && e.name === "AbortError") {
+        setTypingMessageId(null);
+        setMessages((current) => current.filter((message) => message.id !== assistantId));
+        return;
+      }
       console.error("Chat request failed:", e);
       const detail = e instanceof Error ? e.message : "Unknown network error.";
-      setMessages((m) => [
-        ...m,
-        {
-          id: `error-${Date.now()}`,
-          role: "assistant",
-          text: `I couldn't get a response from the backend at ${API_BASE_URL}. Check that the backend and Ollama are running. (${detail})`,
-          createdAt: new Date().toISOString(),
-        },
-      ]);
+      updateReply(
+        `I couldn't get a response from the backend at ${API_BASE_URL}. Check that the backend and Ollama are running. (${detail})`,
+        true,
+      );
     } finally {
       if (activeRequest.current === controller) {
         activeRequest.current = null;
@@ -339,6 +385,7 @@ function ChatScreen({
     activeRequest.current.abort();
     activeRequest.current = null;
     setThinking(false);
+    setTypingMessageId(null);
     setMessages((current) => [
       ...current,
       {
@@ -350,39 +397,52 @@ function ChatScreen({
     ]);
   }
 
+  async function startRecording() {
+    const permission = await AudioModule.requestRecordingPermissionsAsync();
+    if (!permission.granted) {
+      setVoiceError("Allow microphone access to use voice input.");
+      return;
+    }
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+    await recorder.prepareToRecordAsync();
+    recorder.record();
+    setInput("");
+    setListening(true);
+  }
+
+  async function stopRecordingAndSend() {
+    await recorder.stop();
+    setListening(false);
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    if (!recorder.uri) {
+      throw new Error("No recording was saved.");
+    }
+    const transcript = await transcribeAudio(token, recorder.uri);
+    if (!transcript) {
+      setVoiceError("I didn't catch that. Please try speaking again.");
+      return;
+    }
+    setInput(transcript);
+    void send(transcript);
+  }
+
   async function toggleVoiceInput() {
-    if (listening) {
-      submitVoiceOnStop.current = true;
-      ExpoSpeechRecognitionModule.stop();
-      return;
-    }
-    if (!ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
-      setVoiceError("Speech recognition isn't available in this browser or on this device.");
-      return;
-    }
-
+    if (voiceBusy) return;
+    setVoiceBusy(true);
+    setVoiceError("");
     try {
-      const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-      if (!permission.granted) {
-        setVoiceError("Allow microphone and speech-recognition access to use voice input.");
-        return;
+      if (listening) {
+        await stopRecordingAndSend();
+      } else {
+        await startRecording();
       }
-
-      setVoiceError("");
-      setInput("");
-      finalVoiceTranscript.current = "";
-      submitVoiceOnStop.current = false;
-      ExpoSpeechRecognitionModule.start({
-        lang: "en-US",
-        interimResults: true,
-        continuous: true,
-        addsPunctuation: true,
-        contextualStrings: ["credit score", "APR", "credit utilization"],
-      });
     } catch (error) {
-      console.error("Could not start speech recognition:", error);
+      console.error("Voice input failed:", error);
+      setListening(false);
       const detail = error instanceof Error ? error.message : "Unknown error.";
-      setVoiceError(`Could not start speech recognition. (${detail})`);
+      setVoiceError(`Voice input failed. (${detail})`);
+    } finally {
+      setVoiceBusy(false);
     }
   }
 
@@ -418,6 +478,23 @@ function ChatScreen({
         Welcome to LUCI! How can I help you today?
       </Text>
         <View style={styles.topActions}>
+          {isAdmin && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.replace("/admin")}
+              style={[
+                styles.topActionButton,
+                {
+                  backgroundColor: highContrast ? colors.surface : "#DDEBFF",
+                  borderColor: colors.border,
+                  borderWidth: highContrast ? 1 : 0,
+                },
+              ]}>
+              <Text style={[controlTextStyle, styles.topActionText, { color: colors.text }]}>
+                Return to admin home
+              </Text>
+            </Pressable>
+          )}
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push("/generator")}
@@ -614,7 +691,7 @@ function ChatScreen({
               ))}
           </ScrollView>
 
-          {(listening || voiceError.length > 0) && (
+          {(listening || voiceBusy || voiceError.length > 0) && (
             <Text
               accessibilityLiveRegion="polite"
               style={[
@@ -629,7 +706,7 @@ function ChatScreen({
               ]}>
               {listening
                 ? "Listening... Speak naturally, then tap Stop & send."
-                : voiceError}
+                : voiceError || "Processing voice..."}
             </Text>
           )}
           <View style={styles.inputRow}>
@@ -673,8 +750,8 @@ function ChatScreen({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={listening ? "Stop voice input and send" : "Use voice"}
-              accessibilityState={{ disabled: thinking, checked: listening }}
-              disabled={thinking}
+              accessibilityState={{ disabled: thinking || voiceBusy, checked: listening }}
+              disabled={thinking || voiceBusy}
               onPress={() => void toggleVoiceInput()}
               style={[
                 styles.send,
@@ -683,7 +760,7 @@ function ChatScreen({
                     ? "#B00020"
                     : colors.accent,
                 },
-                thinking && styles.disabledButton,
+                (thinking || voiceBusy) && styles.disabledButton,
               ]}>
               <Text
                 style={[

@@ -68,10 +68,24 @@ def has_finance_term(question: str) -> bool:
     return bool(_FINANCE_RE.search(question.lower()))
 
 
+_PERSONAL_RE = re.compile(r"\b(?:i|my|me)\b")
+_DEFINITION_RE = re.compile(r"^(?:what(?:'s|’s| is| are| does)|define)\b")
+_MONTHLY_RE = re.compile(
+    r"\$\s*([\d,]+(?:\.\d+)?)\s*"
+    r"(?:(?:a|per|each|every)\s+month|/\s*mo(?:nth)?\b|monthly)"
+)
+
+
 def route_question(question: str) -> Callable | None:
     """Return the answer builder for a simple factual question, or None."""
-    q = question.lower()
+    q = question.lower().strip()
     if len(q.split()) > MAX_ROUTE_WORDS:
+        return None
+    # Payoff questions need the calculator or the model.
+    if _PAYOFF_RE.search(q):
+        return None
+    # General definitions such as "what is APR?" go to the model.
+    if _DEFINITION_RE.search(q) and not _PERSONAL_RE.search(q):
         return None
     for pattern, builder in _ROUTES:
         if pattern.search(q):
@@ -80,7 +94,7 @@ def route_question(question: str) -> Callable | None:
 
 
 def parse_payoff(question: str) -> str | None:
-    """Answer 'pay off $800 at 22% APR with $100 a month' style questions."""
+    """Answer payoff questions that give a balance, APR, and monthly payment."""
     q = question.lower()
     if not _PAYOFF_RE.search(q):
         return None
@@ -88,6 +102,17 @@ def parse_payoff(question: str) -> str | None:
     amounts = _DOLLARS_RE.findall(q)
     if not percent or len(amounts) < 2:
         return None
-    balance = float(amounts[0].replace(",", ""))
-    payment = float(amounts[1].replace(",", ""))
+
+    monthly = _MONTHLY_RE.search(q)
+    if monthly:
+        payment_text = monthly.group(1)
+        others = _DOLLARS_RE.findall(q[:monthly.start()] + " " + q[monthly.end():])
+        if not others:
+            return None
+        balance_text = others[0]
+    else:
+        balance_text, payment_text = amounts[0], amounts[1]
+
+    balance = float(balance_text.replace(",", ""))
+    payment = float(payment_text.replace(",", ""))
     return payoff_text(balance, float(percent.group(1)), payment)

@@ -11,31 +11,54 @@ In one terminal, start the backend:
 ```powershell
 cd backend
 .\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt 
+$env:LUCI_ADMIN_EMAILS = "admin@luci.local"
+$env:GOOGLE_OAUTH_CLIENT_ID = "ID"
 uvicorn api:app --host 0.0.0.0 --port 8000
 ```
-
-To shut down the backend, run the following commands:
-``` /Netstat -ano | findstr :8000
- taskkill /PID {the specific PID} /F 
- ```
 
 In another terminal, start the frontend:
 
 ```powershell
 cd frontend
 $env:EXPO_PUBLIC_API_URL = "http://localhost:8000"
-npx expo start
-```
-To shut down the frontend, run the following commands:
-``` Ctrl + C 
+$env:EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID = "ID"
+npx expo start --web
 ```
 
-Create an account or log in with an email and password. Accounts, hashed
-passwords, login sessions, and per-account chat history are stored in
-`backend/luci.sqlite3` (override its path with `LUCI_DATABASE_PATH`). The
-backend issues expiring bearer tokens; profile and chat requests require the
-signed-in user's token. Chat messages are saved automatically and restored
-after the user signs in again. Chat responses reveal word by word in the app.
+Standard users sign in with Google. Admins choose **Continue as admin** and
+create or log in to a local account using the existing email/password flow.
+Admin access is enforced by the backend and granted only to identifiers in
+`LUCI_ADMIN_EMAILS`; the button itself does not grant privileges. Set that
+environment variable to one or more comma-separated local admin identifiers
+before starting the backend. These do not need to be real email addresses.
+Do not commit credentials to the repo.
+
+Voice input uploads audio to the authenticated `/transcribe` endpoint. The
+backend runs faster-whisper's `base.en` model locally on CPU with int8
+quantization. The model downloads automatically on the first transcription,
+so the backend needs internet access once; audio is not sent to a browser
+speech-recognition service.
+
+Create a Google OAuth **Web application** client in Google Cloud Console. Add
+the frontend's local web origin (usually `http://localhost:8081`) as an
+authorized JavaScript origin. Set its client ID in both
+`GOOGLE_OAUTH_CLIENT_ID` in the backend terminal and
+`EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` in the frontend terminal. The client ID is
+public; do not put a client secret in the frontend. If the OAuth consent
+screen is in Testing mode, add the Google accounts you will use as test users.
+
+Accounts, salted password hashes, sessions, profiles, and per-account chat
+history are stored in `backend/luci.sqlite3` (override its path with
+`LUCI_DATABASE_PATH`). The backend issues expiring bearer tokens; profile and
+chat requests require the signed-in user's token. Chat messages are saved
+automatically and restored after the user signs in again. Assistant responses
+stream into the chat as they are generated for both typed and voice questions.
+
+Admins can open **View users** to inspect standard users' saved chat history or
+edit their profile. Profile edits are saved to the shared database and are
+used by the user's subsequent chat requests. **Test LUCI** opens the standard
+chat screen.
 
 The frontend sends chat requests to the backend's `/chat` endpoint, which
 invokes the Ollama agent. For a physical phone, set `EXPO_PUBLIC_API_URL` to
@@ -50,43 +73,3 @@ endpoint, which invokes the Ollama model configured in `backend/agent.py`
 development build instead of Expo Go. Build and launch it with
 `npx expo run:android` or `npx expo run:ios`. On web, speech recognition
 depends on browser support and microphone permission.
-
-
-
-# 11/6 notes
-- focus on user auth / magic link sign in
-- manually adding data instead of using the dummy data
-- re-add the user popup questions / home screen / initial screen after the first question
-- incorporate cancel question / prompt button
-- fix incomplete questions / incorrect questions / questions that don't have the full info / irrelevant questions
-- how to make ollama run smoother and quicker
-- make the voice input last longer
-- simulate the UI of existing bank pages
-
-## Prototype additions
-
-- Sign-up and login use server-verified email/password credentials. Passwords
-  are stored as salted PBKDF2 hashes, and the backend issues expiring sessions.
-- Chat exchanges are automatically stored per account in SQLite and restored
-  when the account signs in again.
-- The gear icon opens shared accessibility controls on every screen, including
-  high contrast, dyslexia-friendly text, text size, line spacing, and pausing
-  the chatbot orb animation.
-- **Data generator** provides individual inputs for one synthetic account
-  profile. Each field includes an explanation, and the entered values are sent
-  to `POST /generate-data` for a scored preview and to update the profile used
-  by chat. The profile also records the oldest credit-account age, applicable
-  account types, monthly subscription total, and optional itemized subscription
-  details so LUCI can answer those questions from user-provided data. The
-  profile name defaults to the signed-in email and can be edited.
-  Profiles are held in backend process memory, so they are lost when the
-  backend restarts; this prototype does not persist financial profile data.
-  The email is used as a temporary profile key, not as secure authentication.
-- Voice recognition stays active across pauses. Tap **Stop & send** when the
-  full question is ready; the question is not submitted on the first pause.
-- **Cancel question** aborts the pending chat request. The backend watches for
-  the disconnected request and cancels its asynchronous agent invocation.
-- Frequently asked questions are hidden behind **See frequently asked
-  questions** in the chat. Vague short prompts receive a clarification, and
-  topics outside LUCI's finance scope receive a brief apology and resource
-  suggestions.

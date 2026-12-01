@@ -1,9 +1,12 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 
+export type AuthRole = "user" | "admin";
+
 type AuthContextValue = {
   email: string | null;
   token: string | null;
-  signIn: (email: string, token: string) => void;
+  role: AuthRole | null;
+  signIn: (email: string, token: string, role: AuthRole) => void;
   signOut: () => void;
 };
 
@@ -12,17 +15,21 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [email, setEmail] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [role, setRole] = useState<AuthRole | null>(null);
 
   const value: AuthContextValue = {
     email,
     token,
-    signIn: (signedInEmail, accessToken) => {
+    role,
+    signIn: (signedInEmail, accessToken, signedInRole) => {
       setEmail(signedInEmail);
       setToken(accessToken);
+      setRole(signedInRole);
     },
     signOut: () => {
       setEmail(null);
       setToken(null);
+      setRole(null);
     },
   };
 

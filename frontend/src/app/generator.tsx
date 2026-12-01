@@ -1,4 +1,4 @@
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   Pressable,
@@ -10,6 +10,7 @@ import { AuthScreen } from "@/components/auth-screen";
 import { useAuth } from "@/components/auth-context";
 import { AccessibleText, AccessibleTextInput } from "@/components/accessible-text";
 import { useAccessibility, useAccessibilityColors } from "@/components/accessibility-context";
+import { COUNTRY_OPTIONS } from "@/components/countries";
 
 const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000"
@@ -90,14 +91,7 @@ const ACCOUNT_STATUS_OPTIONS: DropdownOption[] = [
   },
 ];
 
-const COUNTRY_OPTIONS: DropdownOption[] = [
-  { label: "United States", value: "US" },
-  { label: "India", value: "India" },
-  { label: "China", value: "China" },
-  { label: "Canada", value: "Canada" },
-  { label: "Mexico", value: "Mexico" },
-  { label: "United Kingdom", value: "UK" },
-];
+
 
 const CREDIT_ACCOUNT_TYPES: { label: string; value: CreditAccountType }[] = [
   { label: "Credit card", value: "credit_card" },
@@ -375,14 +369,38 @@ function DropdownField({
 }
 
 export default function DataGenerator() {
-  const { email, token, signIn } = useAuth();
+  const { email, token, role, signIn } = useAuth();
+  const { adminEmail } = useLocalSearchParams<{ adminEmail?: string }>();
   if (email === null || token === null) {
-    return <AuthScreen onAuthenticated={signIn} />;
+    return (
+      <AuthScreen
+        onAuthenticated={(signedInEmail, accessToken, signedInRole) => {
+          signIn(signedInEmail, accessToken, signedInRole);
+          router.replace(signedInRole === "admin" ? "/admin" : "/generator");
+        }}
+      />
+    );
   }
-  return <ProfileEditor email={email} token={token} />;
+  const isAdminEditing = role === "admin" && typeof adminEmail === "string";
+  return (
+    <ProfileEditor
+      key={`${isAdminEditing ? "admin" : "user"}:${isAdminEditing ? adminEmail : email}`}
+      email={isAdminEditing ? adminEmail : email}
+      token={token}
+      isAdminEditing={isAdminEditing}
+    />
+  );
 }
 
-function ProfileEditor({ email, token }: { email: string; token: string }) {
+function ProfileEditor({
+  email,
+  token,
+  isAdminEditing,
+}: {
+  email: string;
+  token: string;
+  isAdminEditing: boolean;
+}) {
   const { highContrast } = useAccessibility();
   const colors = useAccessibilityColors();
   const [form, setForm] = useState<ProfileForm>(() => ({
@@ -393,6 +411,84 @@ function ProfileEditor({ email, token }: { email: string; token: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const path = isAdminEditing
+      ? `/admin/users/${encodeURIComponent(email)}/profile`
+      : "/profile";
+    fetch(`${API_BASE_URL}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (response) => {
+        const data: unknown = await response.json();
+        if (!response.ok) {
+          throw new Error(`Could not load profile (HTTP ${response.status}).`);
+        }
+        return data;
+      })
+      .then((data: unknown) => {
+        if (
+          !active ||
+          typeof data !== "object" ||
+          data === null ||
+          !("profile" in data) ||
+          data.profile === null
+        ) {
+          return;
+        }
+        if (typeof data.profile !== "object" || Array.isArray(data.profile)) {
+          throw new Error("Backend returned an invalid saved profile.");
+        }
+        const saved = data.profile as Record<string, unknown>;
+        setForm((current) => {
+          const next = { ...current, user_name: email };
+          for (const field of NUMERIC_FIELDS) {
+            const value = saved[field.key];
+            if (typeof value === "number" || typeof value === "string") {
+              next[field.key] = String(value);
+            }
+          }
+          if (typeof saved.user_name === "string") next.user_name = saved.user_name;
+          if (typeof saved.country === "string") next.country = saved.country;
+          if (typeof saved.account_status === "string") {
+            next.account_status = saved.account_status;
+          }
+          if (typeof saved.autopay_on === "boolean") {
+            next.autopay_on = saved.autopay_on;
+          }
+          if (typeof saved.subscription_details === "string") {
+            next.subscription_details = saved.subscription_details;
+          }
+          if (Array.isArray(saved.credit_account_types)) {
+            next.credit_account_types = saved.credit_account_types.filter(
+              (value): value is CreditAccountType =>
+                typeof value === "string" &&
+                CREDIT_ACCOUNT_TYPES.some((option) => option.value === value),
+            );
+          }
+          return next;
+        });
+      })
+      .catch((requestError: unknown) => {
+        if (!active) return;
+        console.error("Could not load profile:", requestError);
+        setProfileLoadFailed(true);
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Could not load the saved profile.",
+        );
+      })
+      .finally(() => {
+        if (active) setProfileLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [email, isAdminEditing, token]);
 
   useEffect(() => {
     if (!toast) return;
@@ -471,8 +567,11 @@ function ProfileEditor({ email, token }: { email: string; token: string }) {
 
     setBusy(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/generate-data`, {
-        method: "POST",
+      const path = isAdminEditing
+        ? `/admin/users/${encodeURIComponent(email)}/profile`
+        : "/generate-data";
+      const response = await fetch(`${API_BASE_URL}${path}`, {
+        method: isAdminEditing ? "PUT" : "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
@@ -527,13 +626,13 @@ function ProfileEditor({ email, token }: { email: string; token: string }) {
           }}
           style={styles.backButton}>
           <AccessibleText style={[styles.backText, { color: colors.accent }]}>
-            Back to chatbot
+            {isAdminEditing ? "Back to user list" : "Back to chatbot"}
           </AccessibleText>
         </Pressable>
         <AccessibleText
           accessibilityRole="header"
           style={[styles.title, { color: colors.text }]}>
-          Update Profile
+          {isAdminEditing ? `Edit ${email}'s profile` : "Update Profile"}
         </AccessibleText>
         <AccessibleText style={[styles.subtitle, { color: colors.secondaryText }]}>
           Enter your credit account and personal details to edit your profile.
@@ -543,6 +642,16 @@ function ProfileEditor({ email, token }: { email: string; token: string }) {
         </AccessibleText>
       </View>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {profileLoading ? (
+          <AccessibleText style={[styles.headerHint, { color: colors.secondaryText }]}>
+            Loading saved profile...
+          </AccessibleText>
+        ) : null}
+        {error ? (
+          <AccessibleText accessibilityLiveRegion="polite" style={{ color: colors.error }}>
+            {error}
+          </AccessibleText>
+        ) : null}
         <AccessibleText
           accessibilityRole="header"
           style={[styles.sectionTitle, { color: colors.text }]}>
@@ -799,16 +908,24 @@ function ProfileEditor({ email, token }: { email: string; token: string }) {
         ) : null}
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ disabled: busy }}
-          disabled={busy}
+          accessibilityState={{
+            disabled: busy || profileLoading || profileLoadFailed,
+          }}
+          disabled={busy || profileLoading || profileLoadFailed}
           onPress={() => void generate()}
           style={[
             styles.generateButton,
             { backgroundColor: colors.accent },
-            busy && styles.disabled,
+            (busy || profileLoading || profileLoadFailed) && styles.disabled,
           ]}>
           <AccessibleText style={[styles.generateText, { color: colors.accentText }]}>
-            {busy ? "Updating..." : "Update Profile"}
+            {profileLoading
+              ? "Loading profile..."
+              : busy
+                ? "Updating..."
+                : profileLoadFailed
+                  ? "Could not load profile"
+                  : "Update Profile"}
           </AccessibleText>
         </Pressable>
         {preview.length > 0 ? (

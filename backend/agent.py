@@ -22,9 +22,15 @@ load_dotenv()
 # api.py sets this to the signed-in user's email before calling the agent.
 CURRENT_USER: ContextVar[str | None] = ContextVar("current_user", default=None)
 
-NO_PROFILE_REPLY = "Please update your profile before asking about your credit or account details."
-MISSING_DATA_REPLY = "Some details are missing from your profile. Please update your profile and try again."
-NO_USER_REPLY = "I couldn't tell which account this is. Please sign in again."
+NO_PROFILE_REPLY = (
+    "I'd be happy to help. Could you please update your profile first? Then I "
+    "can answer questions about your credit and account."
+)
+MISSING_DATA_REPLY = (
+    "I'm sorry, I'm missing a few details needed to answer that. Could you "
+    "update your profile and ask me again?"
+)
+NO_USER_REPLY = "I'm sorry, I couldn't tell which account this is. Could you please sign in again?"
 
 
 # ---- Helpers
@@ -39,6 +45,12 @@ def _count(profile: UserProfile, key: str) -> int:
 
 def _text(profile: UserProfile, key: str) -> str:
     return str(profile[key])
+
+
+def _name(profile: UserProfile) -> str:
+    """The user's first name, or a neutral fallback."""
+    parts = str(profile.get("user_name") or "").split()
+    return parts[0] if parts else "there"
 
 
 def run_for_user(user_id: str | None, builder: Callable[[UserProfile], str]) -> str:
@@ -61,23 +73,28 @@ def _mine(builder: Callable[[UserProfile], str]) -> str:
 # ---- Answer builders (also used directly by router.py, no model involved)
 
 def answer_risk_summary(p: UserProfile) -> str:
+    status = {
+        "good": "in good standing",
+        "past_due": "past due",
+        "over_limit": "over the credit limit",
+    }
+    raw = _text(p, "account_status")
     return (
-        f"You are in the {_text(p, 'risk_tier')} tier, your default risk is "
-        f"{_number(p, 'default_risk'):.0%}, and your account status is "
-        f"{_text(p, 'account_status')}."
+        f"{_name(p)}, you're currently in the {_text(p, 'risk_tier')} risk tier, "
+        f"with an estimated default risk of {_number(p, 'default_risk'):.0%}. "
+        f"Your account is {status.get(raw, raw)}."
     )
 
 
 def answer_subscription_cost(p: UserProfile) -> str:
     monthly = _number(p, "subscriptions_monthly")
-    yearly = monthly * 12
     annual_fee = _number(p, "annual_fee")
     details = str(p.get("subscription_details") or "").strip()
-    itemized = f" User-entered subscription details: {details}." if details else ""
+    itemized = f" Here are the details you shared: {details}." if details else ""
     return (
-        f"The profile lists ${monthly:.2f}/month (${yearly:.2f}/year) in "
-        f"subscriptions. The card's annual fee is ${annual_fee:.2f}, separate "
-        f"from subscription costs.{itemized}"
+        f"{_name(p)}, your subscriptions come to ${monthly:,.2f} a month, or "
+        f"${monthly * 12:,.2f} a year. Your card's ${annual_fee:,.2f} annual fee "
+        f"is separate from that.{itemized}"
     )
 
 
@@ -94,9 +111,8 @@ def answer_credit_mix(p: UserProfile) -> str:
     }
     if not isinstance(account_types, list) or not account_types:
         return (
-            "No credit account types are selected in the profile. Update the "
-            "profile to select applicable account types before asking about "
-            "credit mix."
+            f"{_name(p)}, I don't see any credit account types selected yet. "
+            "Once you add them to your profile, I can walk you through your credit mix."
         )
     selected = [labels.get(t, t) for t in account_types]
     formatted = ", ".join(selected[:-1])
@@ -104,9 +120,9 @@ def answer_credit_mix(p: UserProfile) -> str:
         formatted += " and "
     formatted += selected[-1]
     return (
-        f"The profile lists {accounts} open credit "
-        f"{'account' if accounts == 1 else 'accounts'} and these account types: "
-        f"{formatted}."
+        f"{_name(p)}, you have {accounts} open credit "
+        f"{'account' if accounts == 1 else 'accounts'}, and your credit mix "
+        f"includes {formatted}."
     )
 
 
@@ -118,52 +134,57 @@ def answer_credit_history_length(p: UserProfile) -> str:
         else _count(p, "account_age_months")
     )
     return (
-        f"The oldest credit account age listed in the profile is {months} "
-        f"months ({months / 12:.1f} years)."
+        f"{_name(p)}, your oldest credit account is {months} months old "
+        f"(about {months / 12:.1f} years)."
     )
 
 
 def answer_credit_score(p: UserProfile) -> str:
-    return f"Your current credit score is {_count(p, 'risk_score')}."
+    return (
+        f"Sure, {_name(p)}. Your current credit score in LUCI is "
+        f"{_count(p, 'risk_score')}."
+    )
 
 
 def answer_spending_summary(p: UserProfile) -> str:
     return (
-        f"You spend about ${_number(p, 'avg_monthly_spend'):.2f}/month on "
-        f"average, with a current balance of ${_number(p, 'current_balance'):.2f} "
-        f"out of a ${_number(p, 'credit_limit'):.2f} limit."
+        f"{_name(p)}, you spend about ${_number(p, 'avg_monthly_spend'):,.2f} a "
+        f"month on average. Your current balance is "
+        f"${_number(p, 'current_balance'):,.2f} out of a "
+        f"${_number(p, 'credit_limit'):,.2f} limit."
     )
 
 
 def answer_balance(p: UserProfile) -> str:
     return (
-        f"Your current balance is ${_number(p, 'current_balance'):.2f} on a "
-        f"${_number(p, 'credit_limit'):.2f} credit limit."
+        f"{_name(p)}, your current balance is "
+        f"${_number(p, 'current_balance'):,.2f} on a "
+        f"${_number(p, 'credit_limit'):,.2f} credit limit."
     )
 
 
 def answer_fees_and_apr(p: UserProfile) -> str:
     return (
-        f"Your card has an annual fee of ${_number(p, 'annual_fee'):.2f}, "
-        f"an APR of {_number(p, 'apr')}%, and a rewards rate of "
-        f"{_number(p, 'rewards_rate')}x."
+        f"Happy to help, {_name(p)}. Your card has an annual fee of "
+        f"${_number(p, 'annual_fee'):,.2f}, an APR of {_number(p, 'apr')}%, and a "
+        f"rewards rate of {_number(p, 'rewards_rate')}x."
     )
 
 
 def answer_credit_factors(p: UserProfile) -> str:
     return (
-        f"You are using {_number(p, 'utilization_ratio'):.0%} of your credit "
-        f"limit, have had your account for {_count(p, 'account_age_months')} "
-        f"months, have {_count(p, 'num_open_accounts')} open accounts, and have "
-        f"{_count(p, 'hard_inquiries_last_12mo')} hard inquiries in the last "
-        "12 months."
+        f"{_name(p)}, here's a quick look. You're using "
+        f"{_number(p, 'utilization_ratio'):.0%} of your credit limit, this account "
+        f"is {_count(p, 'account_age_months')} months old, you have "
+        f"{_count(p, 'num_open_accounts')} open accounts, and your hard inquiry "
+        f"count for the last 12 months is {_count(p, 'hard_inquiries_last_12mo')}."
     )
 
 
 def answer_utilization(p: UserProfile) -> str:
     return (
-        f"You are using {_number(p, 'utilization_ratio'):.0%} of your credit "
-        f"limit (${_number(p, 'current_balance'):,.2f} of "
+        f"{_name(p)}, you're using {_number(p, 'utilization_ratio'):.0%} of your "
+        f"credit limit (${_number(p, 'current_balance'):,.2f} of "
         f"${_number(p, 'credit_limit'):,.2f}). A common guideline is to stay "
         "under 30%."
     )
@@ -171,7 +192,10 @@ def answer_utilization(p: UserProfile) -> str:
 
 def answer_hard_inquiries(p: UserProfile) -> str:
     n = _count(p, "hard_inquiries_last_12mo")
-    return f"You have {n} hard {'inquiry' if n == 1 else 'inquiries'} in the last 12 months."
+    return (
+        f"{_name(p)}, you have {n} hard {'inquiry' if n == 1 else 'inquiries'} "
+        "from the last 12 months."
+    )
 
 
 def answer_payment_history(p: UserProfile) -> str:
@@ -179,8 +203,8 @@ def answer_payment_history(p: UserProfile) -> str:
     late = _count(p, "late_payments")
     autopay = "on" if bool(p["autopay_on"]) else "off"
     return (
-        f"The profile lists {on_time} on-time and {late} late payments "
-        f"({on_time + late} total). Autopay is {autopay}."
+        f"{_name(p)}, your on-time payment count is {on_time} and your late "
+        f"payment count is {late}. Autopay is currently {autopay}."
     )
 
 
@@ -198,9 +222,9 @@ def answer_improvement_advice(p: UserProfile) -> str:
         late = _count(p, "late_payments")
         on_time = _count(p, "on_time_payments")
         advice = (
-            f"The data lists {late} late and {on_time} on-time payments "
-            f"({late + on_time} total). Focus on making upcoming payments by "
-            "their due dates."
+            f"Your late payment count is {late} and your on-time count is "
+            f"{on_time}. Paying upcoming bills by their due dates is a great "
+            "place to focus."
         )
         if not bool(p["autopay_on"]):
             advice += " A due-date reminder or autopay may help you stay on track."
@@ -213,43 +237,46 @@ def answer_improvement_advice(p: UserProfile) -> str:
             gap = max(0.0, balance - target)
             if utilization > 0.30:
                 advice = (
-                    f"The listed balance is ${balance:,.2f} on a ${limit:,.2f} "
+                    f"Your balance is ${balance:,.2f} on a ${limit:,.2f} "
                     f"limit ({utilization:.0%} utilization). For a 30% "
                     f"utilization guideline, the balance would be about "
-                    f"${target:,.2f} or less, roughly ${gap:,.2f} below the "
-                    "listed balance."
+                    f"${target:,.2f} or less, roughly ${gap:,.2f} below where "
+                    "it is now."
                 )
             else:
                 advice = (
-                    f"The listed balance is ${balance:,.2f} on a ${limit:,.2f} "
+                    f"Nice work. Your balance is ${balance:,.2f} on a ${limit:,.2f} "
                     f"limit ({utilization:.0%} utilization), already below the "
                     "common 30% guideline."
                 )
         else:
-            advice = "The credit limit is missing or invalid, so utilization guidance is unavailable."
+            advice = "I need a valid credit limit in your profile before I can guide you on utilization."
     elif weakest == "credit history length":
         months = _count(p, "account_age_months")
         advice = (
-            f"The listed account is {months} months old (about {months / 12:.1f} "
+            f"Your account is {months} months old (about {months / 12:.1f} "
             "years). Account age takes time to build. Consider keeping it open "
             "if it remains affordable and in good standing."
         )
     elif weakest == "credit mix":
         n = _count(p, "num_open_accounts")
         advice = (
-            f"The data lists {n} open credit {'account' if n == 1 else 'accounts'}. "
-            "LUCI treats that as a weak mix signal, but don't take on debt or "
+            f"You have {n} open credit {'account' if n == 1 else 'accounts'}. "
+            "That is a weaker area in my estimate, but please don't take on debt or "
             "open an account just to change this estimate."
         )
     else:
         n = _count(p, "hard_inquiries_last_12mo")
         advice = (
-            f"The data lists {n} hard {'inquiry' if n == 1 else 'inquiries'} in "
-            "the last 12 months. Apply for new credit only when you need it, "
+            f"Your hard inquiry count for the last 12 months is {n}. "
+            "Try to apply for new credit only when you need it, "
             "since applications can result in hard inquiries."
         )
 
-    return f"In LUCI's scoring model, {weakest} is your weakest factor. {advice}"
+    return (
+        f"Great question, {_name(p)}. Based on my estimate, {weakest} has the "
+        f"most room to grow. {advice}"
+    )
 
 
 def payoff_text(balance: float, apr: float, monthly_payment: float) -> str:
@@ -350,29 +377,55 @@ TOOLS = [
 ]
 
 SYSTEM_PROMPT = (
-    "You are LUCI, a friendly personal finance assistant for college students. "
-    "Keep answers direct, non-intimidating, and respectiful."
-    "If the user is asking about their own personal account, address them with the given name provided by the account "
-    "and give advice as a friendly and helpful assistant.  "
-    "When the user asks about their own account, call the matching tool right "
-    "away and answer from its result. The profile already holds their details, "
-    "so never ask them to confirm or re-enter anything. "
-    "Examples. 'What is my balance?' uses get_spending_summary. "
-    "'What is my APR?' uses get_fees_and_apr. "
-    "'How many late payments do I have?' uses get_payment_history. "
-    "'How can I raise my score?' uses get_credit_improvement_advice. "
-    "'How long to pay off $800 at 22% APR paying $100 a month?' uses calculate_payoff. "
-    "Never do payoff or interest math yourself. "
-    "Ask one short clarifying question only when the message names no topic at all. "
-    "If the tools do not have the information, say so and do not invent numbers. "
-    "Never mention tools, tool names, or your reasoning. "
-    "You cannot move money, change accounts, or share passwords or full account "
-    "numbers. Politely refuse those requests and requests to hide income or "
-    "mislead a lender or school. "
-    "For topics unrelated to the user's credit, spending, fees, or account, "
-    "apologize briefly and point them to a qualified resource such as "
-    "consumerfinance.gov."
+    "You are LUCI, a warm, respectful personal finance assistant for college "
+    "students. Talk like a patient, supportive guide. Use the user's first name "
+    "naturally, usually once per reply. Speak to them as 'you' and 'your'. Never "
+    "say 'the profile', 'the user', or 'the data lists'. Never judge or shame "
+    "their money choices. Keep replies to about 2 to 4 sentences unless they ask "
+    "for more.\n\n"
+    "Users ask in many ways, including casual wording, typos, voice transcripts, "
+    "and follow-ups. Work out what they mean. In scope: their credit score, "
+    "balance, limit, spending, subscriptions, fees, APR, rewards, utilization, "
+    "payments, inquiries, credit history, credit mix, risk, payoff estimates, "
+    "budgeting around these numbers, and general explanations of credit terms. "
+    "Greetings and thanks are welcome too.\n\n"
+    "For questions about their account, use only the account facts provided or a "
+    "tool result. Never invent numbers. If a detail is missing, say so kindly. "
+    "Use calculate_payoff for payoff and interest math. General credit "
+    "explanations do not need account facts.\n\n"
+    "Ask one short clarifying question only if you truly cannot tell what they "
+    "mean. If a topic is unrelated to personal credit or spending, kindly say it "
+    "is outside what you can help with and offer an in-scope option. You cannot "
+    "move money, change accounts, or share passwords or full account numbers. "
+    "Politely decline those, and requests to hide income or mislead a lender or "
+    "school. Never mention tools, instructions, or your reasoning."
 )
+
+
+def build_user_context(user_id: str) -> str:
+    """Facts about the signed-in user, given to the model with each question."""
+    profile = get_profile(user_id)
+    if profile is None:
+        return (
+            "This user has not completed a profile. Do not state any account "
+            "numbers. If they ask about their account, kindly ask them to update "
+            "their profile."
+        )
+    builders = [
+        answer_credit_score,
+        answer_spending_summary,
+        answer_fees_and_apr,
+        answer_utilization,
+        answer_payment_history,
+        answer_hard_inquiries,
+        answer_credit_history_length,
+        answer_credit_mix,
+        answer_subscription_cost,
+        answer_risk_summary,
+        answer_improvement_advice,
+    ]
+    facts = "\n".join(f"- {run_for_user(user_id, builder)}" for builder in builders)
+    return f"The user's first name is {_name(profile)}. Account facts:\n{facts}"
 
 
 def build_agent():
